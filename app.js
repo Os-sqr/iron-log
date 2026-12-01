@@ -8,7 +8,8 @@
 const STORE_KEY = "ironlog.v1";
 const APP_VERSION = "1.0";
 
-const SCHEDULE = ["anterior", "rest", "posterior", "rest", "rest", "rest", "rest"];
+// Fixed 7-day order that repeats; it advances one step per calendar day.
+const SCHEDULE = ["anterior", "posterior", "rest", "anterior", "posterior", "rest", "rest"];
 const TYPE_NAME = { anterior: "Anterior", posterior: "Posterior", rest: "Rest" };
 const TYPE_CLS = { anterior: "a", posterior: "p", rest: "r" };
 
@@ -871,8 +872,8 @@ function loadXLSX() {
 
 const A_RE = /anterior|أمامي|امامي|الأمامي|الامامي/i;
 const P_RE = /posterior|خلفي|الخلفي/i;
-const DAY1_RE = /^(day|اليوم|يوم)\s*[-:]?\s*(1|١|الأول|الاول)(\s|$|[-:–])/i;
-const DAY3_RE = /^(day|اليوم|يوم)\s*[-:]?\s*(3|٣|الثالث)(\s|$|[-:–])/i;
+// "Day 4" / "اليوم 4" alone maps to that step of the cycle
+const DAY_N_RE = /^(day|اليوم|يوم)\s*[-:]?\s*([1-7١-٧])(\s|$|[-:–])/i;
 const REST_RE = /^(rest|off|راحة|راحه)\b/i;
 const STOP = new Set(
   [
@@ -888,8 +889,8 @@ function headerType(text) {
   if (!t || t.length > 48) return null;
   if (A_RE.test(t)) return "anterior";
   if (P_RE.test(t)) return "posterior";
-  if (DAY1_RE.test(t)) return "anterior";
-  if (DAY3_RE.test(t)) return "posterior";
+  const dm = t.match(DAY_N_RE);
+  if (dm) return SCHEDULE[Number(dm[2].replace(/[١-٧]/, (d) => "٠١٢٣٤٥٦٧".indexOf(d))) - 1];
   if (REST_RE.test(t)) return "rest";
   return null;
 }
