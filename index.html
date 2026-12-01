@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Iron Log</title>
+    <meta name="description" content="سجل تمارينك وأوزانك اليومية" />
+    <meta name="theme-color" content="#17171a" />
+    <meta name="color-scheme" content="dark" />
+
+    <!-- iPhone home-screen app -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Iron Log" />
+    <meta name="format-detection" content="telephone=no" />
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
+    <link rel="manifest" href="manifest.webmanifest" />
+
+    <link rel="preload" href="fonts/readex-arabic.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="fonts/bigshoulders-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body data-type="rest">
+    <main class="app" id="app" aria-live="polite"></main>
+
+    <nav class="tabbar" aria-label="التنقل">
+      <div class="tabbar-inner">
+        <button class="tab" data-action="tab" data-tab="today" aria-current="page">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path d="M2.5 12h19" />
+            <rect x="5" y="7" width="3" height="10" rx="1" />
+            <rect x="16" y="7" width="3" height="10" rx="1" />
+            <path d="M8 9.5v5M16 9.5v5" />
+          </svg>
+          التمرين
+        </button>
+        <button class="tab" data-action="tab" data-tab="history">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <rect x="3.5" y="5" width="17" height="15" rx="3" />
+            <path d="M3.5 10h17M8 3v4M16 3v4" />
+          </svg>
+          السجل
+        </button>
+        <button class="tab" data-action="tab" data-tab="settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
+            <circle cx="16" cy="7" r="2.2" />
+            <circle cx="10" cy="17" r="2.2" />
+          </svg>
+          الإعدادات
+        </button>
+      </div>
+    </nav>
+
+    <div class="scrim" id="scrim" data-action="scrim"></div>
+    <section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden></section>
+    <section class="modal" id="modal" role="dialog" aria-modal="true" hidden></section>
+    <div class="toast" id="toast" role="status"><span></span><button type="button" hidden>تراجع</button></div>
+
+    <input type="file" id="file-xlsx" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden />
+    <input type="file" id="file-backup" accept=".json,application/json" hidden />
+
+    <script src="app.js"></script>
+  </body>
+</html>

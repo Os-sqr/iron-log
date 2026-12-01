@@ -1,0 +1,1386 @@
+"use strict";
+
+/* =========================================================
+   Iron Log: workout and weight logger (offline PWA)
+   All data lives in localStorage under STORE_KEY.
+   ========================================================= */
+
+const STORE_KEY = "ironlog.v1";
+const APP_VERSION = "1.0";
+
+const SCHEDULE = ["anterior", "rest", "posterior", "rest", "rest", "rest", "rest"];
+const TYPE_NAME = { anterior: "Anterior", posterior: "Posterior", rest: "Rest" };
+const TYPE_CLS = { anterior: "a", posterior: "p", rest: "r" };
+
+// The user's split, taken from their monthly workout sheet.
+const DEFAULT_SOURCE = "جدول تمارين شهري.xlsx";
+const DEFAULT_EXERCISES = {
+  anterior: [
+    "Lateral Raises Cable",
+    "Chest Press",
+    "Pec Fly",
+    "Triceps Pulldown",
+    "Abs",
+    "Leg Extension",
+    "Adductors",
+  ],
+  posterior: [
+    "Pulldown",
+    "Upper Back",
+    "Pullover",
+    "Biceps Curl",
+    "Hammer Curl",
+    "Leg Curl",
+    "Glutes",
+    "Calves",
+  ],
+};
+
+/* ---------------- Icons ---------------- */
+const I = {
+  chevR: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>',
+  chevL: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>',
+  swap: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+  minus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
+  pen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg>',
+  up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>',
+  down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
+  x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+  share: '<svg class="share-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M8 7l4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>',
+};
+
+/* ---------------- Dates ---------------- */
+const pad = (n) => String(n).padStart(2, "0");
+const toISO = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const fromISO = (s) => {
+  const [y, m, d] = s.split("-").map(Number);
+  return new Date(y, m - 1, d, 12);
+};
+const todayISO = () => toISO(new Date());
+const addDays = (s, n) => {
+  const d = fromISO(s);
+  d.setDate(d.getDate() + n);
+  return toISO(d);
+};
+const diffDays = (a, b) => Math.round((fromISO(b) - fromISO(a)) / 864e5);
+
+const LOCALE = "ar-u-ca-gregory-nu-latn";
+const fmtLong = new Intl.DateTimeFormat(LOCALE, { weekday: "long", day: "numeric", month: "long" });
+const fmtDayMonth = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "long" });
+const fmtMonthYear = new Intl.DateTimeFormat(LOCALE, { month: "long", year: "numeric" });
+const fmtWeekday = new Intl.DateTimeFormat(LOCALE, { weekday: "long" });
+const WD_SHORT = ["أحد", "اثنين", "ثلاثاء", "أربعاء", "خميس", "جمعة", "سبت"];
+
+/* ---------------- Arabic counting ---------------- */
+// forms: [one, two, few(3-10), many(11+)]
+const FORMS = {
+  set: ["مجموعة واحدة", "مجموعتان", "مجموعات", "مجموعة"],
+  ex: ["تمرين واحد", "تمرينان", "تمارين", "تمرينًا"],
+  day: ["يوم واحد", "يومين", "أيام", "يومًا"],
+};
+function countText(n, key) {
+  const f = FORMS[key];
+  if (n === 1) return f[0];
+  if (n === 2) return f[1];
+  if (n >= 3 && n <= 10) return `${n} ${f[2]}`;
+  return `${n} ${f[3]}`;
+}
+function setWord(n) {
+  if (n === 1) return "مجموعة";
+  if (n === 2) return "مجموعتان";
+  if (n >= 3 && n <= 10) return "مجموعات";
+  return n === 0 ? "مجموعات" : "مجموعة";
+}
+
+/* ---------------- Helpers ---------------- */
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = (s) =>
+  String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-3);
+const norm = (s) => String(s).toLowerCase().replace(/[\s\-_.()]+/g, " ").trim();
+const fmtW = (w) => (w == null || w === "" ? "" : String(Math.round(w * 100) / 100));
+function parseW(s) {
+  s = String(s)
+    .replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d))
+    .replace(/[٫,]/g, ".")
+    .replace(/[^\d.]/g, "");
+  if (!s) return null;
+  const n = parseFloat(s);
+  return Number.isFinite(n) ? Math.min(n, 2000) : null;
+}
+const unitLabel = () => (S.settings.unit === "lb" ? "lb" : "كجم");
+
+/* ---------------- State ---------------- */
+function defaultState() {
+  return {
+    v: 1,
+    cycleStart: todayISO(),
+    templates: {
+      anterior: DEFAULT_EXERCISES.anterior.map((name) => ({ id: uid(), name })),
+      posterior: DEFAULT_EXERCISES.posterior.map((name) => ({ id: uid(), name })),
+    },
+    logs: {},
+    overrides: {},
+    settings: { step: 2.5, unit: "kg", imported: DEFAULT_SOURCE, hideInstall: false, hideImport: false },
+  };
+}
+function normalizeState(s) {
+  const d = defaultState();
+  if (!s || typeof s !== "object") return d;
+  return {
+    v: 1,
+    cycleStart: /^\d{4}-\d{2}-\d{2}$/.test(s.cycleStart) ? s.cycleStart : d.cycleStart,
+    templates: {
+      anterior: Array.isArray(s.templates?.anterior) ? s.templates.anterior : d.templates.anterior,
+      posterior: Array.isArray(s.templates?.posterior) ? s.templates.posterior : d.templates.posterior,
+    },
+    logs: s.logs && typeof s.logs === "object" ? s.logs : {},
+    overrides: s.overrides && typeof s.overrides === "object" ? s.overrides : {},
+    settings: { ...d.settings, ...(s.settings || {}) },
+  };
+}
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (raw) return normalizeState(JSON.parse(raw));
+  } catch (e) {
+    console.warn("Could not read saved data", e);
+  }
+  return defaultState();
+}
+let saveFailed = false;
+function save() {
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(S));
+    saveFailed = false;
+  } catch (e) {
+    if (!saveFailed) toast("لم يتم الحفظ: مساحة التخزين في المتصفح ممتلئة");
+    saveFailed = true;
+  }
+}
+
+let S = loadState();
+const ui = {
+  tab: "today",
+  date: todayISO(),
+  lastToday: todayISO(),
+  editing: false,
+  sheetEx: null, // { id, name }
+  prevType: null,
+};
+
+/* ---------------- Cycle logic ---------------- */
+function cycleDay(date) {
+  const n = diffDays(S.cycleStart, date);
+  return (((n % 7) + 7) % 7) + 1;
+}
+function hasSets(date) {
+  const log = S.logs[date];
+  if (!log) return false;
+  return Object.values(log.ex || {}).some((e) => e.sets && e.sets.length);
+}
+function scheduledType(date) {
+  return SCHEDULE[cycleDay(date) - 1];
+}
+function typeFor(date) {
+  if (S.overrides[date]) return S.overrides[date];
+  if (hasSets(date) && S.logs[date].type) return S.logs[date].type;
+  return scheduledType(date);
+}
+function cycleDates(date) {
+  const start = addDays(date, -(cycleDay(date) - 1));
+  return Array.from({ length: 7 }, (_, i) => addDays(start, i));
+}
+function nextTraining(from) {
+  for (let i = 1; i <= 14; i++) {
+    const d = addDays(from, i);
+    const t = typeFor(d);
+    if (t !== "rest") return { date: d, type: t, inDays: i };
+  }
+  return null;
+}
+
+/* ---------------- Log access ---------------- */
+function exercisesFor(date, type) {
+  const list = type === "rest" ? [] : (S.templates[type] || []).map((e) => ({ ...e }));
+  const log = S.logs[date];
+  if (log) {
+    for (const [id, entry] of Object.entries(log.ex || {})) {
+      if (!entry.sets?.length) continue;
+      if (!list.some((e) => e.id === id)) list.push({ id, name: entry.name, orphan: true });
+    }
+  }
+  return list;
+}
+function entryFor(date, id) {
+  return S.logs[date]?.ex?.[id] || null;
+}
+function ensureEntry(date, ex) {
+  if (!S.logs[date]) S.logs[date] = { type: typeFor(date), ex: {} };
+  const log = S.logs[date];
+  if (!log.type || log.type === "rest") log.type = typeFor(date) === "rest" ? log.type : typeFor(date);
+  if (!log.ex[ex.id]) log.ex[ex.id] = { name: ex.name, sets: [] };
+  log.ex[ex.id].name = ex.name;
+  return log.ex[ex.id];
+}
+function pruneLog(date) {
+  const log = S.logs[date];
+  if (!log) return;
+  for (const [id, e] of Object.entries(log.ex)) if (!e.sets?.length) delete log.ex[id];
+  if (!Object.keys(log.ex).length) delete S.logs[date];
+}
+function lastSession(ex, before) {
+  const key = norm(ex.name);
+  const dates = Object.keys(S.logs)
+    .filter((d) => d < before)
+    .sort()
+    .reverse();
+  for (const d of dates) {
+    const exs = S.logs[d].ex || {};
+    let hit = exs[ex.id];
+    if (!hit?.sets?.length) hit = Object.values(exs).find((e) => norm(e.name) === key && e.sets?.length);
+    if (hit?.sets?.length) return { date: d, sets: hit.sets };
+  }
+  return null;
+}
+function daySummary(date) {
+  const log = S.logs[date];
+  if (!log) return { ex: 0, sets: 0 };
+  let ex = 0,
+    sets = 0;
+  for (const e of Object.values(log.ex)) {
+    if (e.sets?.length) {
+      ex++;
+      sets += e.sets.length;
+    }
+  }
+  return { ex, sets };
+}
+
+/* ---------------- Rendering ---------------- */
+const app = $("#app");
+
+function render() {
+  document.querySelectorAll(".tab").forEach((t) => {
+    if (t.dataset.tab === ui.tab) t.setAttribute("aria-current", "page");
+    else t.removeAttribute("aria-current");
+  });
+  if (ui.tab === "today") renderToday();
+  else if (ui.tab === "history") renderHistory();
+  else renderSettings();
+}
+
+function relativeWord(date) {
+  const n = diffDays(todayISO(), date);
+  if (n === 0) return "اليوم";
+  if (n === -1) return "أمس";
+  if (n === 1) return "غدًا";
+  return "";
+}
+
+function renderToday() {
+  const d = ui.date;
+  const type = typeFor(d);
+  const cday = cycleDay(d);
+  const isToday = d === todayISO();
+  const rel = relativeWord(d);
+  document.body.dataset.type = type;
+  const animateWord = ui.prevType !== null && ui.prevType !== type;
+  ui.prevType = type;
+
+  const dates = cycleDates(d);
+  const plates = dates
+    .map((pd) => {
+      const t = typeFor(pd);
+      const dt = fromISO(pd);
+      const cls = ["plate", pd === d ? "is-selected" : "", pd === todayISO() ? "is-today" : ""].join(" ");
+      return `<button class="${cls}" data-t="${t}" data-action="pick" data-date="${pd}"
+          aria-label="${esc(fmtLong.format(dt))}، ${TYPE_NAME[t]}" ${pd === d ? 'aria-current="date"' : ""}>
+          <span class="plate-disc">${hasSets(pd) ? '<i class="plate-logged"></i>' : ""}</span>
+          <span class="plate-label"><span class="wd">${WD_SHORT[dt.getDay()]}</span><span class="dn">${dt.getDate()}</span></span>
+        </button>`;
+    })
+    .join("");
+
+  let note = "";
+  if (type === "rest") {
+    const nx = nextTraining(d);
+    if (nx) {
+      const when = nx.inDays === 1 ? "غدًا" : `بعد ${countText(nx.inDays, "day")}`;
+      note = `<p class="hero-note">يوم راحة. التمرين القادم <strong class="ltr">${TYPE_NAME[nx.type]}</strong> ${when}، يوم ${fmtWeekday.format(fromISO(nx.date))}.</p>`;
+    }
+  }
+
+  const overridden = !!S.overrides[d];
+  const exs = exercisesFor(d, type);
+  const sum = daySummary(d);
+
+  let body = "";
+  if (type === "rest" && !exs.length) {
+    body = `
+      <div class="rest-panel">
+        <h2>تريد تسجيل تمرين في هذا اليوم؟</h2>
+        <p>اختر نوع التمرين وسيُحفظ لهذا التاريخ فقط، دون أن يتغير جدولك.</p>
+        <div class="row">
+          <button class="btn-type a" data-action="set-type" data-type="anterior">Anterior</button>
+          <button class="btn-type p" data-action="set-type" data-type="posterior">Posterior</button>
+        </div>
+      </div>`;
+  } else {
+    const summary = sum.sets
+      ? `${countText(sum.sets, "set")} في ${countText(sum.ex, "ex")}`
+      : isToday
+        ? "لم تسجل أي مجموعة بعد"
+        : "لا توجد مجموعات مسجلة";
+    const importBanner =
+      !S.settings.imported && !S.settings.hideImport && type !== "rest"
+        ? `<div class="banner"><p>هذه قائمة تمارين مبدئية. <button class="link" data-action="import-xlsx">استورد ملف Excel</button> لتظهر تمارينك أنت، أو عدّل القائمة يدويًا.</p>
+           <button class="x" data-action="hide-import" aria-label="إخفاء">${I.x}</button></div>`
+        : "";
+    body = `
+      ${importBanner}
+      <div class="session-head">
+        <h2>التمارين</h2>
+        <p>${summary}</p>
+      </div>
+      <ul class="cards">${exs.map((ex, i) => cardHTML(ex, i, exs.length, d, type)).join("")}</ul>
+      ${ui.editing ? editFooter(type) : type !== "rest" ? `<div class="list-actions"><button class="btn btn-quiet" data-action="edit-on">${I.pen} تعديل قائمة التمارين</button></div>` : ""}
+    `;
+  }
+
+  app.innerHTML = `
+    <div class="view">
+      ${installBanner()}
+      <header class="topbar">
+        <div class="date-line">${rel ? `<strong>${rel}</strong>، ` : ""}${esc(fmtLong.format(fromISO(d)))}</div>
+        ${isToday ? "" : `<button class="today-chip" data-action="go-today">العودة لليوم</button>`}
+      </header>
+
+      <section class="hero">
+        <div class="cycle-meta">
+          <span>اليوم <span class="num">${cday}</span> من 7</span>
+          <button class="type-switch ${overridden ? "is-override" : ""}" data-action="type-menu">${I.swap} ${overridden ? "معدّل" : "تغيير"}</button>
+        </div>
+        <h1 class="type-word ${animateWord ? "swap" : ""}" data-t="${type}">${TYPE_NAME[type]}</h1>
+        ${note}
+      </section>
+
+      <section class="bar" aria-label="أيام الدورة">
+        <div class="bar-days">${plates}</div>
+        <div class="cycle-nav">
+          <button data-action="cycle" data-dir="-1">${I.chevR} الدورة السابقة</button>
+          <button data-action="cycle" data-dir="1">الدورة التالية ${I.chevL}</button>
+        </div>
+      </section>
+
+      ${body}
+    </div>`;
+}
+
+function cardHTML(ex, i, n, date, type) {
+  const entry = entryFor(date, ex.id);
+  const sets = entry?.sets || [];
+  if (ui.editing && !ex.orphan) {
+    return `<li class="card editing">
+      <span class="card-name ltr">${esc(ex.name)}</span>
+      <span class="edit-tools">
+        <button class="icon-btn" data-action="ex-up" data-i="${i}" ${i === 0 ? "disabled" : ""} aria-label="تحريك للأعلى">${I.up}</button>
+        <button class="icon-btn" data-action="ex-down" data-i="${i}" ${i >= (S.templates[type]?.length || 0) - 1 ? "disabled" : ""} aria-label="تحريك للأسفل">${I.down}</button>
+        <button class="icon-btn" data-action="ex-rename" data-i="${i}" aria-label="تعديل الاسم">${I.pen}</button>
+        <button class="icon-btn danger" data-action="ex-delete" data-i="${i}" aria-label="حذف">${I.trash}</button>
+      </span>
+    </li>`;
+  }
+  let detail;
+  if (sets.length) {
+    detail = sets
+      .map((s) => (s.w == null ? `<span class="chip-w empty">–</span>` : `<span class="chip-w">${fmtW(s.w)}</span>`))
+      .join("");
+  } else {
+    const last = lastSession(ex, date);
+    if (last) {
+      const top = Math.max(...last.sets.map((s) => s.w || 0));
+      detail = `<span class="card-hint">آخر مرة ${countText(last.sets.length, "set")}${top ? `، حتى <span class="num">${fmtW(top)}</span> ${unitLabel()}` : ""}</span>`;
+    } else {
+      detail = `<span class="card-hint">اضغط لتسجيل المجموعات</span>`;
+    }
+  }
+  return `<li><button class="card ${sets.length ? "has-sets" : ""}" data-action="open-ex" data-id="${esc(ex.id)}">
+      <span class="card-name ltr">${esc(ex.name)}</span>
+      <span class="card-count"><span class="num">${sets.length}</span><small>${setWord(sets.length)}</small></span>
+      <span class="card-detail">${detail}</span>
+    </button></li>`;
+}
+
+function editFooter(type) {
+  return `
+    <form class="add-row" data-form="add-ex">
+      <input class="text-input ltr" name="name" placeholder="اسم تمرين جديد" autocomplete="off" autocapitalize="words" enterkeyhint="done" aria-label="اسم تمرين جديد" />
+      <button class="btn btn-ghost" type="submit">${I.plus} إضافة</button>
+    </form>
+    <p class="card-hint" style="margin:10px 2px 0">التعديل يخص قائمة <span class="ltr">${TYPE_NAME[type]}</span>. سجلك السابق يبقى كما هو.</p>
+    <div class="list-actions"><button class="btn btn-primary btn-block" data-action="edit-off">تم</button></div>`;
+}
+
+function isIOS() {
+  return /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+function isStandalone() {
+  return window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+}
+function installBanner() {
+  if (S.settings.hideInstall || isStandalone() || !isIOS()) return "";
+  return `<div class="banner" style="margin:0 0 14px"><p>ثبّته كتطبيق: اضغط ${I.share} مشاركة ثم «إضافة إلى الشاشة الرئيسية».</p>
+    <button class="x" data-action="hide-install" aria-label="إخفاء">${I.x}</button></div>`;
+}
+
+/* ---------------- History ---------------- */
+function renderHistory() {
+  document.body.dataset.type = "rest";
+  ui.prevType = null;
+  const dates = Object.keys(S.logs)
+    .filter(hasSets)
+    .sort()
+    .reverse();
+  if (!dates.length) {
+    app.innerHTML = `<div class="view">
+      <h1 class="page-title">السجل</h1>
+      <div class="empty-state"><h2>لا يوجد سجل بعد</h2><p>كل مجموعة تسجلها من شاشة التمرين تظهر هنا مع تاريخها.</p>
+      <button class="btn btn-ghost" data-action="tab" data-tab="today">ابدأ تمرين اليوم</button></div></div>`;
+    return;
+  }
+  let html = "";
+  let month = "";
+  let totalSets = 0;
+  for (const d of dates) {
+    const dt = fromISO(d);
+    const m = fmtMonthYear.format(dt);
+    if (m !== month) {
+      if (month) html += "</ul>";
+      html += `<h2 class="month">${esc(m)}</h2><ul class="hist">`;
+      month = m;
+    }
+    const t = S.logs[d].type || typeFor(d);
+    const sum = daySummary(d);
+    totalSets += sum.sets;
+    html += `<li><button class="hist-item" data-action="open-date" data-date="${d}">
+        <span class="hist-date"><span class="num">${dt.getDate()}</span><small>${WD_SHORT[dt.getDay()]}</small></span>
+        <span class="hist-main"><span class="t ${TYPE_CLS[t] || ""}">${TYPE_NAME[t] || ""}</span>
+          <span class="s">${countText(sum.ex, "ex")}، ${countText(sum.sets, "set")}</span></span>
+        ${I.chevL}
+      </button></li>`;
+  }
+  html += "</ul>";
+  app.innerHTML = `<div class="view">
+    <h1 class="page-title">السجل</h1>
+    <p class="page-sub">أيام التمرين المسجلة: ${dates.length}. اضغط أي يوم لترى أوزانه أو تعدلها.</p>
+    ${html}</div>`;
+}
+
+/* ---------------- Settings ---------------- */
+function renderSettings() {
+  document.body.dataset.type = "rest";
+  ui.prevType = null;
+  const cday = cycleDay(todayISO());
+  const days = SCHEDULE.map(
+    (t, i) => `<button data-action="set-cycle" data-n="${i + 1}" aria-pressed="${cday === i + 1}" aria-label="اليوم ${i + 1}، ${TYPE_NAME[t]}">
+      <span class="num">${i + 1}</span><span class="bar-mini ${TYPE_CLS[t]}"></span></button>`
+  ).join("");
+  const steps = [1, 2.5, 5]
+    .map((s) => `<button data-action="set-step" data-v="${s}" aria-pressed="${S.settings.step === s}">${s}</button>`)
+    .join("");
+  const units = [
+    ["kg", "KG"],
+    ["lb", "LB"],
+  ]
+    .map(([v, l]) => `<button data-action="set-unit" data-v="${v}" aria-pressed="${S.settings.unit === v}">${l}</button>`)
+    .join("");
+  const nA = S.templates.anterior.length;
+  const nP = S.templates.posterior.length;
+
+  app.innerHTML = `<div class="view">
+    <h1 class="page-title">الإعدادات</h1>
+
+    <section class="group">
+      <h2>الدورة</h2>
+      <div class="panel">
+        <p class="label">أي يوم من الدورة هو اليوم؟</p>
+        <p>الجدول يتكرر كل 7 أيام. اختر رقم يوم اليوم وتُضبط بقية الأيام تلقائيًا.</p>
+        <div class="day-picker">${days}</div>
+      </div>
+    </section>
+
+    <section class="group">
+      <h2>التمارين</h2>
+      <div class="panel">
+        <p class="label">استيراد من ملف Excel</p>
+        <p>اختر ملف التمارين وسيوزعها التطبيق على <span class="ltr">Anterior</span> و<span class="ltr">Posterior</span>، وتراجعها قبل اعتمادها.</p>
+        <button class="btn btn-ghost btn-block" data-action="import-xlsx">اختيار ملف Excel</button>
+        <div class="status-line"><i class="${S.settings.imported ? "" : "warn"}"></i>${
+          S.settings.imported
+            ? `آخر استيراد: <span class="ltr">${esc(S.settings.imported)}</span>`
+            : "القائمة الحالية مبدئية ولم يُستورد ملف بعد"
+        }</div>
+        <div class="status-line" style="margin-top:6px"><span class="ltr">Anterior</span> ${countText(nA, "ex")}، <span class="ltr">Posterior</span> ${countText(nP, "ex")}</div>
+      </div>
+    </section>
+
+    <section class="group">
+      <h2>إدخال الوزن</h2>
+      <div class="panel">
+        <p class="label">مقدار الزيادة عند الضغط على + أو −</p>
+        <div class="seg-wide" style="margin-top:10px">${steps}</div>
+      </div>
+      <div class="panel">
+        <p class="label">وحدة الوزن</p>
+        <div class="seg-wide" style="margin-top:10px">${units}</div>
+      </div>
+    </section>
+
+    <section class="group">
+      <h2>بياناتك</h2>
+      <div class="panel">
+        <p>تُحفظ كل مجموعة على هذا الجهاز لحظة تسجيلها، وتبقى بعد إغلاق التطبيق. احتفظ بنسخة احتياطية إذا كنت ستغير جوالك.</p>
+        <div class="btn-stack">
+          <button class="btn btn-ghost" data-action="backup">تنزيل نسخة احتياطية</button>
+          <button class="btn btn-ghost" data-action="restore">استعادة من نسخة احتياطية</button>
+          <button class="btn btn-danger" data-action="wipe">حذف كل البيانات</button>
+        </div>
+        <div class="status-line" id="persist-status"><i class="warn"></i>جارٍ التحقق من التخزين…</div>
+      </div>
+    </section>
+
+    <p class="foot-note">Iron Log، الإصدار ${APP_VERSION}</p>
+  </div>`;
+  updatePersistStatus();
+}
+
+async function updatePersistStatus() {
+  const el = $("#persist-status");
+  if (!el) return;
+  let persisted = false;
+  try {
+    persisted = (await navigator.storage?.persisted?.()) || false;
+  } catch (e) {}
+  const standalone = isStandalone();
+  if (persisted || standalone) {
+    el.innerHTML = `<i></i>التخزين دائم على هذا الجهاز`;
+  } else {
+    el.innerHTML = `<i class="warn"></i>البيانات محفوظة. ثبّت التطبيق على الشاشة الرئيسية لحفظ أطول مدى`;
+  }
+}
+
+/* ---------------- Sheet: log one exercise ---------------- */
+const sheet = $("#sheet");
+const scrim = $("#scrim");
+
+function findExercise(id) {
+  const type = typeFor(ui.date);
+  return exercisesFor(ui.date, type).find((e) => e.id === id);
+}
+
+function openSheet(id) {
+  const ex = findExercise(id);
+  if (!ex) return;
+  ui.sheetEx = { id: ex.id, name: ex.name };
+  renderSheet();
+  sheet.hidden = false;
+  document.documentElement.style.overflow = "hidden";
+  requestAnimationFrame(() => {
+    sheet.classList.add("open");
+    scrim.classList.add("open");
+  });
+}
+function closeSheet() {
+  if (!ui.sheetEx) return;
+  pruneLog(ui.date);
+  save();
+  ui.sheetEx = null;
+  sheet.classList.remove("open");
+  scrim.classList.remove("open");
+  document.documentElement.style.overflow = "";
+  $("#toast").classList.remove("above-sheet");
+  setTimeout(() => {
+    if (!ui.sheetEx) sheet.hidden = true;
+  }, 420);
+  render();
+}
+
+function currentSets() {
+  return entryFor(ui.date, ui.sheetEx.id)?.sets || [];
+}
+
+function renderSheet(newIndex = -1) {
+  const ex = ui.sheetEx;
+  const d = ui.date;
+  const type = typeFor(d);
+  const last = lastSession(ex, d);
+  const sets = currentSets();
+  const rel = relativeWord(d);
+
+  const lastHTML = last
+    ? `<div class="last-time"><span>آخر مرة، ${esc(fmtDayMonth.format(fromISO(last.date)))}:</span>${last.sets
+        .map((s) => `<span class="chip-w">${s.w == null ? "–" : fmtW(s.w)}</span>`)
+        .join("")}</div>`
+    : "";
+
+  const setsHTML = sets.length
+    ? `<ol class="sets">${sets.map((s, i) => setRowHTML(s, i, last, sets, i === newIndex)).join("")}</ol>`
+    : `<div class="sets-empty"><span class="num">0</span>أضف أول مجموعة وسجل وزنها.</div>`;
+
+  sheet.innerHTML = `
+    <div class="sheet-grip" aria-hidden="true"></div>
+    <header class="sheet-head">
+      <h2 id="sheet-title" class="ltr">${esc(ex.name)}</h2>
+      <button class="sheet-close" data-action="close-sheet">تم</button>
+      <div class="sub"><i class="type-dot"></i><span><span class="ltr">${TYPE_NAME[type]}</span>، ${rel ? rel + "، " : ""}${esc(fmtDayMonth.format(fromISO(d)))}</span></div>
+    </header>
+    <div class="sheet-body" id="sheet-body">
+      ${lastHTML}
+      ${setsHTML}
+    </div>
+    <footer class="sheet-foot">
+      <button class="btn btn-primary btn-block add-set" data-action="add-set">${I.plus} أضف مجموعة</button>
+    </footer>`;
+}
+
+function placeholderFor(i, last, sets) {
+  const s = suggestedWeight(i, sets, last);
+  return s != null ? fmtW(s) : "0";
+}
+
+function setRowHTML(s, i, last, sets, isNew) {
+  return `<li class="set ${isNew ? "is-new" : ""}" data-i="${i}">
+    <span class="set-no" aria-hidden="true">${i + 1}</span>
+    <div class="stepper">
+      <button class="step" data-action="step" data-i="${i}" data-dir="-1" aria-label="إنقاص الوزن">${I.minus}</button>
+      <label class="w-field">
+        <span class="sr-only">وزن المجموعة ${i + 1}</span>
+        <input class="w-input" data-i="${i}" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off"
+          value="${fmtW(s.w)}" placeholder="${placeholderFor(i, last, sets)}" />
+        <span class="w-unit">${unitLabel()}</span>
+      </label>
+      <button class="step" data-action="step" data-i="${i}" data-dir="1" aria-label="زيادة الوزن">${I.plus}</button>
+    </div>
+    <button class="icon-btn danger" data-action="del-set" data-i="${i}" aria-label="حذف المجموعة ${i + 1}">${I.trash}</button>
+  </li>`;
+}
+
+function addSet() {
+  const ex = ui.sheetEx;
+  const entry = ensureEntry(ui.date, ex);
+  const i = entry.sets.length;
+  const last = lastSession(ex, ui.date);
+  const w = entry.sets[i - 1]?.w ?? last?.sets?.[i]?.w ?? last?.sets?.[last.sets.length - 1]?.w ?? null;
+  entry.sets.push({ w });
+  save();
+  renderSheet(i);
+  const body = $("#sheet-body");
+  body.scrollTo({ top: body.scrollHeight, behavior: "smooth" });
+}
+
+function deleteSet(i) {
+  const entry = entryFor(ui.date, ui.sheetEx.id);
+  if (!entry) return;
+  const row = sheet.querySelector(`.set[data-i="${i}"]`);
+  const removed = entry.sets.splice(i, 1)[0];
+  save();
+  const date = ui.date;
+  const exRef = { ...ui.sheetEx };
+  const finish = () => {
+    if (ui.sheetEx) renderSheet();
+  };
+  if (row) {
+    row.classList.add("leaving");
+    setTimeout(finish, 220);
+  } else finish();
+  toast(`حُذفت المجموعة ${i + 1}`, () => {
+    const e = ensureEntry(date, exRef);
+    e.sets.splice(Math.min(i, e.sets.length), 0, removed);
+    save();
+    if (ui.sheetEx && ui.sheetEx.id === exRef.id && ui.date === date) renderSheet(i);
+    else render();
+  });
+}
+
+// Suggested weight for an empty set: same set last session, else the set before it.
+function suggestedWeight(i, sets, last) {
+  return last?.sets?.[i]?.w ?? sets[i - 1]?.w ?? null;
+}
+
+function stepSet(i, dir) {
+  const entry = ensureEntry(ui.date, ui.sheetEx);
+  const set = entry.sets[i];
+  if (!set) return;
+  const step = Number(S.settings.step) || 2.5;
+  let w;
+  if (set.w == null) {
+    // first tap on an empty set accepts the suggestion; with no suggestion it starts from one step
+    const ref = suggestedWeight(i, entry.sets, lastSession(ui.sheetEx, ui.date));
+    w = ref ? ref : dir > 0 ? step : 0;
+  } else {
+    w = set.w + dir * step;
+  }
+  set.w = Math.max(0, Math.round(w * 100) / 100);
+  save();
+  const input = sheet.querySelector(`.w-input[data-i="${i}"]`);
+  if (input) input.value = fmtW(set.w);
+  refreshPlaceholders();
+}
+
+function refreshPlaceholders() {
+  if (!ui.sheetEx) return;
+  const sets = currentSets();
+  const last = lastSession(ui.sheetEx, ui.date);
+  sheet.querySelectorAll(".w-input").forEach((inp) => {
+    inp.placeholder = placeholderFor(Number(inp.dataset.i), last, sets);
+  });
+}
+
+/* ---------------- Modal ---------------- */
+const modal = $("#modal");
+let modalActions = {};
+function openModal(html, actions = {}, foot = "") {
+  modalActions = actions;
+  $("#toast").classList.remove("show");
+  modal.innerHTML = `<div class="modal-body">${html}</div>${foot ? `<div class="modal-foot">${foot}</div>` : ""}`;
+  modal.hidden = false;
+  requestAnimationFrame(() => {
+    modal.classList.add("open");
+    scrim.classList.add("open");
+  });
+}
+function closeModal() {
+  modal.classList.remove("open");
+  if (!ui.sheetEx) scrim.classList.remove("open");
+  setTimeout(() => {
+    if (!modal.classList.contains("open")) modal.hidden = true;
+  }, 380);
+}
+function confirmModal({ title, text, ok, danger }, onOk) {
+  openModal(
+    `<h2>${title}</h2><p>${text}</p>`,
+    {
+      ok: () => {
+        closeModal();
+        onOk();
+      },
+      cancel: closeModal,
+    },
+    `<button class="btn btn-ghost" data-maction="cancel">إلغاء</button>
+     <button class="btn ${danger ? "btn-danger" : "btn-primary"}" data-maction="ok">${ok}</button>`
+  );
+}
+
+function typeMenu() {
+  const d = ui.date;
+  const current = typeFor(d);
+  const sched = scheduledType(d);
+  const opts = ["anterior", "posterior", "rest"]
+    .map((t) => {
+      const sw = t === "anterior" ? "var(--red)" : t === "posterior" ? "var(--blue)" : "#4a4b50";
+      return `<button class="choice ${current === t ? "is-on" : ""}" data-maction="pick" data-type="${t}">
+        <span class="sw" style="background:${sw}"></span><span class="ltr">${TYPE_NAME[t]}</span>
+        ${t === sched ? "<small>حسب الجدول</small>" : ""}</button>`;
+    })
+    .join("");
+  openModal(
+    `<h2>نوع تمرين ${esc(fmtDayMonth.format(fromISO(d)))}</h2>
+     <p>التغيير يخص هذا التاريخ فقط. جدول الأيام السبعة يبقى كما هو.</p>
+     <div class="choice-list">${opts}</div>`,
+    {
+      pick: (el) => {
+        setDayType(d, el.dataset.type);
+        closeModal();
+      },
+      cancel: closeModal,
+    },
+    `<button class="btn btn-ghost" data-maction="cancel">إغلاق</button>`
+  );
+}
+
+function setDayType(date, type) {
+  if (type === scheduledType(date)) delete S.overrides[date];
+  else S.overrides[date] = type;
+  if (S.logs[date] && type !== "rest") S.logs[date].type = type;
+  save();
+  render();
+}
+
+function renameExercise(i) {
+  const type = typeFor(ui.date);
+  const ex = S.templates[type][i];
+  if (!ex) return;
+  openModal(
+    `<h2>تعديل اسم التمرين</h2>
+     <form data-form="rename"><input class="text-input ltr" name="name" value="${esc(ex.name)}" autocomplete="off" style="width:100%" aria-label="اسم التمرين" /></form>`,
+    {
+      save: () => {
+        const v = modal.querySelector("input").value.trim();
+        if (v) {
+          ex.name = v;
+          save();
+        }
+        closeModal();
+        render();
+      },
+      cancel: closeModal,
+    },
+    `<button class="btn btn-ghost" data-maction="cancel">إلغاء</button><button class="btn btn-primary" data-maction="save">حفظ</button>`
+  );
+  setTimeout(() => modal.querySelector("input")?.focus(), 350);
+}
+
+/* ---------------- Toast ---------------- */
+let toastTimer;
+function toast(msg, undo) {
+  const t = $("#toast");
+  t.querySelector("span").textContent = msg;
+  const b = t.querySelector("button");
+  b.hidden = !undo;
+  b.onclick = () => {
+    t.classList.remove("show");
+    undo && undo();
+  };
+  t.classList.toggle("above-sheet", !!ui.sheetEx);
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), undo ? 5000 : 2600);
+}
+
+/* ---------------- Excel import ---------------- */
+let xlsxLoading;
+function loadXLSX() {
+  if (window.XLSX) return Promise.resolve();
+  if (!xlsxLoading) {
+    xlsxLoading = new Promise((res, rej) => {
+      const s = document.createElement("script");
+      s.src = "vendor/xlsx.full.min.js";
+      s.onload = res;
+      s.onerror = () => {
+        xlsxLoading = null;
+        rej(new Error("load"));
+      };
+      document.head.appendChild(s);
+    });
+  }
+  return xlsxLoading;
+}
+
+const A_RE = /anterior|أمامي|امامي|الأمامي|الامامي/i;
+const P_RE = /posterior|خلفي|الخلفي/i;
+const DAY1_RE = /^(day|اليوم|يوم)\s*[-:]?\s*(1|١|الأول|الاول)(\s|$|[-:–])/i;
+const DAY3_RE = /^(day|اليوم|يوم)\s*[-:]?\s*(3|٣|الثالث)(\s|$|[-:–])/i;
+const REST_RE = /^(rest|off|راحة|راحه)\b/i;
+const STOP = new Set(
+  [
+    "exercise", "exercises", "set", "sets", "reps", "rep", "weight", "weights", "kg", "lb", "notes", "note", "day", "week",
+    "date", "rpe", "rir", "tempo", "load", "total", "name", "التمرين", "التمارين", "تمرين", "تمارين", "المجموعات",
+    "مجموعات", "المجموعة", "التكرار", "التكرارات", "تكرار", "عدد", "الوزن", "وزن", "ملاحظات", "ملاحظة", "اليوم",
+    "الأسبوع", "الاسبوع", "التاريخ", "الجولات", "الشهر", "النوع", "اسم التمرين",
+  ].map(norm)
+);
+
+function headerType(text) {
+  const t = String(text).trim();
+  if (!t || t.length > 48) return null;
+  if (A_RE.test(t)) return "anterior";
+  if (P_RE.test(t)) return "posterior";
+  if (DAY1_RE.test(t)) return "anterior";
+  if (DAY3_RE.test(t)) return "posterior";
+  if (REST_RE.test(t)) return "rest";
+  return null;
+}
+function isCandidate(text) {
+  const t = String(text).trim();
+  if (t.length < 2 || t.length > 60) return false;
+  if (!/[A-Za-z؀-ۿ]/.test(t)) return false;
+  if (/^[\d\s.,x×*\-/:%()]+$/i.test(t)) return false;
+  if (/^\d+\s*(x|×|\*)\s*\d+/i.test(t)) return false;
+  if (STOP.has(norm(t))) return false;
+  if (/^(week|day|الأسبوع|الاسبوع|اليوم|يوم|أسبوع|اسبوع)\s*\d+$/i.test(t)) return false;
+  if (/^(sets?|reps?|weight|kg|lbs?)\b/i.test(t)) return false;
+  // column headers such as «العدات (جولة 1)» or «الوزن (كغ)»
+  if (/العدات|العدد|عدات|جولة|الجولة|الوزن|كغ|ملاحظات|التكرار|المجموعات|round|notes/i.test(t)) return false;
+  return true;
+}
+
+function extractExercises(wb) {
+  const found = { anterior: [], posterior: [], none: [] };
+  const seen = new Set();
+  const push = (name, type) => {
+    const key = norm(name);
+    if (seen.has(key)) return;
+    seen.add(key);
+    (found[type] || found.none).push(name.trim().replace(/\s+/g, " "));
+  };
+
+  for (const sheetName of wb.SheetNames) {
+    const ws = wb.Sheets[sheetName];
+    const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: false, blankrows: true });
+    const sheetType = headerType(sheetName);
+    const hdr = new Map(); // "r,c" -> type
+    rows.forEach((row, r) =>
+      row.forEach((cell, c) => {
+        const t = headerType(cell);
+        if (t) hdr.set(`${r},${c}`, t);
+      })
+    );
+    const rowTypes = (r) => {
+      const ts = new Set();
+      rows[r]?.forEach((_, c) => {
+        const t = hdr.get(`${r},${c}`);
+        if (t) ts.add(t);
+      });
+      return [...ts];
+    };
+
+    rows.forEach((row, r) =>
+      row.forEach((cell, c) => {
+        if (hdr.has(`${r},${c}`) || !isCandidate(cell)) return;
+        let type = null;
+        // 1) a single day label in the same row (row layout: "Day 1 | Anterior | Squat | ...")
+        const same = rowTypes(r);
+        if (same.length === 1) type = same[0];
+        // 2) nearest label above in the same column (column layout)
+        if (!type) {
+          for (let rr = r - 1; rr >= 0; rr--) {
+            const t = hdr.get(`${rr},${c}`);
+            if (t) {
+              type = t;
+              break;
+            }
+          }
+        }
+        // 3) nearest row above that has exactly one label (block layout)
+        if (!type) {
+          for (let rr = r - 1; rr >= 0; rr--) {
+            const ts = rowTypes(rr);
+            if (ts.length === 1) {
+              type = ts[0];
+              break;
+            }
+            if (ts.length > 1) break;
+          }
+        }
+        // 4) the sheet itself is named after the day
+        if (!type) type = sheetType;
+        if (type === "rest") return;
+        push(String(cell), type || "none");
+      })
+    );
+  }
+  found.none = found.none.slice(0, 120);
+  return found;
+}
+
+async function handleXlsx(file) {
+  if (!file) return;
+  toast("جارٍ قراءة الملف…");
+  try {
+    await loadXLSX();
+    const buf = await file.arrayBuffer();
+    const wb = XLSX.read(buf, { type: "array" });
+    const found = extractExercises(wb);
+    const total = found.anterior.length + found.posterior.length + found.none.length;
+    if (!total) {
+      openModal(
+        `<h2>لم نجد أسماء تمارين في الملف</h2><p>تأكد أن الملف يحتوي أسماء التمارين كنص في الخلايا. تقدر تضيف التمارين يدويًا من شاشة التمرين عبر «تعديل قائمة التمارين».</p>`,
+        { cancel: closeModal },
+        `<button class="btn btn-ghost" data-maction="cancel">حسنًا</button>`
+      );
+      return;
+    }
+    importPreview(found, file.name);
+  } catch (e) {
+    console.error(e);
+    toast("تعذرت قراءة الملف. تأكد أنه بصيغة xlsx أو csv");
+  }
+}
+
+function importPreview(found, fileName) {
+  const items = [
+    ...found.anterior.map((name) => ({ name, t: "anterior" })),
+    ...found.posterior.map((name) => ({ name, t: "posterior" })),
+    ...found.none.map((name) => ({ name, t: "skip", unsorted: true })),
+  ];
+  const rowHTML = (it, i) => `<div class="imp-row">
+      <span class="nm ltr">${esc(it.name)}</span>
+      <span class="seg" role="group" aria-label="${esc(it.name)}">
+        <button class="a" data-maction="assign" data-i="${i}" data-t="anterior" aria-pressed="${it.t === "anterior"}" aria-label="Anterior">A</button>
+        <button class="p" data-maction="assign" data-i="${i}" data-t="posterior" aria-pressed="${it.t === "posterior"}" aria-label="Posterior">P</button>
+        <button class="x" data-maction="assign" data-i="${i}" data-t="skip" aria-pressed="${it.t === "skip"}" aria-label="تجاهل">–</button>
+      </span></div>`;
+  const draw = () => {
+    const a = items.filter((x) => x.t === "anterior").length;
+    const p = items.filter((x) => x.t === "posterior").length;
+    const sorted = items.map((it, i) => [it, i]).filter(([it]) => !it.unsorted);
+    const unsorted = items.map((it, i) => [it, i]).filter(([it]) => it.unsorted);
+    return `<h2>راجع التمارين قبل الاعتماد</h2>
+      <p>من ملف <span class="ltr">${esc(fileName)}</span>: <span class="ltr">Anterior</span> ${countText(a, "ex")}، و<span class="ltr">Posterior</span> ${countText(p, "ex")}. غيّر التصنيف من الأزرار A وP، واختر – لتجاهل أي عنصر.</p>
+      ${sorted.length ? `<div class="imp-group"><h3>مصنّفة تلقائيًا</h3>${sorted.map(([it, i]) => rowHTML(it, i)).join("")}</div>` : ""}
+      ${unsorted.length ? `<div class="imp-group"><h3>لم تُصنّف، ولن تضاف إلا إذا اخترت لها A أو P</h3>${unsorted.map(([it, i]) => rowHTML(it, i)).join("")}</div>` : ""}`;
+  };
+  openModal(
+    draw(),
+    {
+      assign: (el) => {
+        const it = items[+el.dataset.i];
+        it.t = el.dataset.t;
+        const body = modal.querySelector(".modal-body");
+        const st = body.scrollTop;
+        body.innerHTML = draw();
+        body.scrollTop = st;
+      },
+      apply: () => {
+        const next = { anterior: [], posterior: [] };
+        for (const it of items) {
+          if (it.t !== "anterior" && it.t !== "posterior") continue;
+          const prev = [...S.templates.anterior, ...S.templates.posterior].find((e) => norm(e.name) === norm(it.name));
+          next[it.t].push({ id: prev?.id || uid(), name: it.name });
+        }
+        if (!next.anterior.length && !next.posterior.length) {
+          toast("اختر تمرينًا واحدًا على الأقل");
+          return;
+        }
+        if (next.anterior.length) S.templates.anterior = next.anterior;
+        if (next.posterior.length) S.templates.posterior = next.posterior;
+        S.settings.imported = fileName;
+        save();
+        closeModal();
+        render();
+        toast(`تم استيراد ${countText(next.anterior.length + next.posterior.length, "ex")}`);
+      },
+      cancel: closeModal,
+    },
+    `<button class="btn btn-ghost" data-maction="cancel">إلغاء</button><button class="btn btn-primary" data-maction="apply">اعتماد القائمة</button>`
+  );
+}
+
+/* ---------------- Backup / restore ---------------- */
+async function backup() {
+  const data = JSON.stringify({ app: "ironlog", exportedAt: new Date().toISOString(), state: S }, null, 1);
+  const name = `ironlog-backup-${todayISO()}.json`;
+  const file = new File([data], name, { type: "application/json" });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: "Iron Log" });
+      return;
+    }
+  } catch (e) {
+    if (e.name === "AbortError") return;
+  }
+  const url = URL.createObjectURL(file);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  toast("تم تنزيل النسخة الاحتياطية");
+}
+async function restore(file) {
+  if (!file) return;
+  try {
+    const parsed = JSON.parse(await file.text());
+    const st = parsed.state || parsed;
+    if (!st.templates || !st.logs) throw new Error("shape");
+    const n = Object.keys(st.logs).length;
+    confirmModal(
+      {
+        title: "استعادة النسخة الاحتياطية؟",
+        text: `ستحل بيانات النسخة (${countText(n, "day")} مسجلة) محل كل بياناتك الحالية على هذا الجهاز.`,
+        ok: "استعادة",
+      },
+      () => {
+        S = normalizeState(st);
+        save();
+        ui.date = todayISO();
+        render();
+        toast("تمت استعادة بياناتك");
+      }
+    );
+  } catch (e) {
+    toast("الملف ليس نسخة احتياطية صالحة من Iron Log");
+  }
+}
+
+/* ---------------- Events ---------------- */
+document.addEventListener("click", (e) => {
+  const m = e.target.closest("[data-maction]");
+  if (m && modal.contains(m)) {
+    modalActions[m.dataset.maction]?.(m);
+    return;
+  }
+  const el = e.target.closest("[data-action]");
+  if (!el) return;
+  const a = el.dataset.action;
+  const type = typeFor(ui.date);
+
+  switch (a) {
+    case "tab":
+      ui.tab = el.dataset.tab;
+      ui.editing = false;
+      render();
+      window.scrollTo(0, 0);
+      break;
+    case "pick":
+      ui.date = el.dataset.date;
+      ui.editing = false;
+      render();
+      break;
+    case "cycle":
+      ui.date = addDays(ui.date, 7 * Number(el.dataset.dir));
+      ui.editing = false;
+      render();
+      break;
+    case "go-today":
+      ui.date = todayISO();
+      render();
+      break;
+    case "open-date":
+      ui.tab = "today";
+      ui.date = el.dataset.date;
+      render();
+      window.scrollTo(0, 0);
+      break;
+    case "type-menu":
+      typeMenu();
+      break;
+    case "set-type":
+      setDayType(ui.date, el.dataset.type);
+      break;
+    case "open-ex":
+      openSheet(el.dataset.id);
+      break;
+    case "close-sheet":
+      closeSheet();
+      break;
+    case "scrim":
+      if (!modal.hidden && modal.classList.contains("open")) closeModal();
+      else closeSheet();
+      break;
+    case "add-set":
+      addSet();
+      break;
+    case "del-set":
+      deleteSet(Number(el.dataset.i));
+      break;
+    case "step":
+      stepSet(Number(el.dataset.i), Number(el.dataset.dir));
+      break;
+    case "edit-on":
+      ui.editing = true;
+      render();
+      break;
+    case "edit-off":
+      ui.editing = false;
+      render();
+      break;
+    case "ex-up":
+    case "ex-down": {
+      const list = S.templates[type];
+      const i = Number(el.dataset.i);
+      const j = a === "ex-up" ? i - 1 : i + 1;
+      if (j < 0 || j >= list.length) break;
+      [list[i], list[j]] = [list[j], list[i]];
+      save();
+      render();
+      break;
+    }
+    case "ex-rename":
+      renameExercise(Number(el.dataset.i));
+      break;
+    case "ex-delete": {
+      const list = S.templates[type];
+      const i = Number(el.dataset.i);
+      const [removed] = list.splice(i, 1);
+      save();
+      render();
+      toast(`حُذف ${removed.name} من القائمة`, () => {
+        list.splice(i, 0, removed);
+        save();
+        render();
+      });
+      break;
+    }
+    case "import-xlsx":
+      $("#file-xlsx").click();
+      break;
+    case "hide-import":
+      S.settings.hideImport = true;
+      save();
+      render();
+      break;
+    case "hide-install":
+      S.settings.hideInstall = true;
+      save();
+      render();
+      break;
+    case "set-cycle": {
+      const n = Number(el.dataset.n);
+      S.cycleStart = addDays(todayISO(), -(n - 1));
+      save();
+      render();
+      toast(`اليوم هو اليوم ${n} في دورتك`);
+      break;
+    }
+    case "set-step":
+      S.settings.step = Number(el.dataset.v);
+      save();
+      render();
+      break;
+    case "set-unit":
+      S.settings.unit = el.dataset.v;
+      save();
+      render();
+      break;
+    case "backup":
+      backup();
+      break;
+    case "restore":
+      $("#file-backup").click();
+      break;
+    case "wipe":
+      confirmModal(
+        {
+          title: "حذف كل البيانات؟",
+          text: "سيُحذف سجل تمارينك وأوزانك وقائمة التمارين من هذا الجهاز نهائيًا. نزّل نسخة احتياطية أولًا إذا كنت تحتاجها.",
+          ok: "حذف نهائي",
+          danger: true,
+        },
+        () => {
+          S = defaultState();
+          save();
+          ui.date = todayISO();
+          render();
+          toast("تم حذف كل البيانات");
+        }
+      );
+      break;
+  }
+});
+
+// weight typing: save on every keystroke, no re-render (keeps focus and keyboard)
+sheet.addEventListener("input", (e) => {
+  const inp = e.target.closest(".w-input");
+  if (!inp || !ui.sheetEx) return;
+  const entry = ensureEntry(ui.date, ui.sheetEx);
+  const set = entry.sets[Number(inp.dataset.i)];
+  if (!set) return;
+  set.w = parseW(inp.value);
+  save();
+  refreshPlaceholders();
+});
+sheet.addEventListener("focusin", (e) => {
+  const inp = e.target.closest(".w-input");
+  if (inp) setTimeout(() => inp.select(), 0);
+});
+sheet.addEventListener("focusout", (e) => {
+  const inp = e.target.closest(".w-input");
+  if (!inp || !ui.sheetEx) return;
+  const set = currentSets()[Number(inp.dataset.i)];
+  if (set) inp.value = fmtW(set.w);
+});
+sheet.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.closest(".w-input")) {
+    e.preventDefault();
+    e.target.blur();
+  }
+});
+
+document.addEventListener("submit", (e) => {
+  const f = e.target.closest("[data-form]");
+  if (!f) return;
+  e.preventDefault();
+  if (f.dataset.form === "add-ex") {
+    const name = f.name.value.trim();
+    if (!name) return;
+    const type = typeFor(ui.date);
+    if (type === "rest") return;
+    S.templates[type].push({ id: uid(), name });
+    save();
+    render();
+    setTimeout(() => $('[data-form="add-ex"] input')?.focus(), 0);
+  } else if (f.dataset.form === "rename") {
+    modalActions.save?.();
+  }
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (!modal.hidden && modal.classList.contains("open")) closeModal();
+  else if (ui.sheetEx) closeSheet();
+});
+
+$("#file-xlsx").addEventListener("change", (e) => {
+  handleXlsx(e.target.files[0]);
+  e.target.value = "";
+});
+$("#file-backup").addEventListener("change", (e) => {
+  restore(e.target.files[0]);
+  e.target.value = "";
+});
+
+// Pull the sheet down to close it (touch).
+(() => {
+  let y0 = null,
+    dy = 0;
+  sheet.addEventListener(
+    "touchstart",
+    (e) => {
+      const onHead = e.target.closest(".sheet-grip, .sheet-head");
+      const body = $("#sheet-body");
+      if (!onHead && body && body.scrollTop > 0) return;
+      if (e.target.closest("input, button")) return;
+      y0 = e.touches[0].clientY;
+      dy = 0;
+    },
+    { passive: true }
+  );
+  sheet.addEventListener(
+    "touchmove",
+    (e) => {
+      if (y0 == null) return;
+      dy = Math.max(0, e.touches[0].clientY - y0);
+      if (dy > 0) {
+        sheet.style.transition = "none";
+        sheet.style.transform = `translateY(${dy}px)`;
+      }
+    },
+    { passive: true }
+  );
+  sheet.addEventListener("touchend", () => {
+    if (y0 == null) return;
+    sheet.style.transition = "";
+    sheet.style.transform = "";
+    if (dy > 110) closeSheet();
+    y0 = null;
+  });
+})();
+
+// Keep "today" correct when the app is reopened on a new day; flush data when hidden.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") {
+    save();
+    return;
+  }
+  const t = todayISO();
+  if (t !== ui.lastToday) {
+    if (ui.date === ui.lastToday) ui.date = t;
+    ui.lastToday = t;
+    if (!ui.sheetEx) render();
+  }
+});
+window.addEventListener("pagehide", save);
+
+/* ---------------- Boot ---------------- */
+render();
+
+if ("serviceWorker" in navigator && location.protocol !== "file:") {
+  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+}
+if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
