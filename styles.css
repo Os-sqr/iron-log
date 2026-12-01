@@ -957,6 +957,90 @@ button {
   color: var(--dust);
   pointer-events: none;
 }
+/* weight on top, reps below */
+.set-fields {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.set .stepper {
+  height: 56px;
+}
+.set .stepper-r {
+  height: 48px;
+  background: transparent;
+}
+.stepper-r .w-input {
+  font-size: 26px;
+  font-weight: 700;
+  padding-right: 30px;
+}
+.stepper-r .step svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* target rep range */
+.range {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 8px 8px 8px 14px;
+  border-radius: var(--r-md);
+  border: 1px dashed var(--edge);
+}
+[dir="rtl"] .range {
+  padding: 8px 14px 8px 8px;
+}
+.range-label {
+  font-size: 14px;
+  color: var(--dust);
+}
+.range-in {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.range-in i {
+  font-style: normal;
+  color: var(--dust);
+}
+.rng {
+  width: 54px;
+  height: 42px;
+  border-radius: 10px;
+  border: 1px solid var(--edge);
+  background: var(--rubber);
+  text-align: center;
+  font-family: var(--font-num);
+  font-weight: 800;
+  font-size: 22px;
+  outline: none;
+}
+.rng:focus {
+  border-color: var(--chalk);
+}
+.rng::placeholder {
+  color: var(--dust-2);
+}
+.range-hint {
+  margin: 14px 2px 0;
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  background: rgba(242, 194, 48, 0.08);
+  border: 1px solid rgba(242, 194, 48, 0.28);
+  color: #efdca0;
+  font-size: 14px;
+}
+.chip-w small {
+  font-size: 0.78em;
+  font-weight: 700;
+  opacity: 0.75;
+  margin-left: 1px;
+}
+
 .sets-empty {
   text-align: center;
   padding: 40px 10px 24px;

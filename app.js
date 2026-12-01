@@ -111,6 +111,16 @@ function parseW(s) {
   const n = parseFloat(s);
   return Number.isFinite(n) ? Math.min(n, 2000) : null;
 }
+const fmtR = (r) => (r == null || r === "" ? "" : String(r));
+function parseR(s) {
+  const n = parseW(s);
+  return n == null ? null : Math.min(Math.round(n), 999);
+}
+// "60 ×10" style label for a set; either half may be missing
+function chipText(s) {
+  const w = s.w == null ? "–" : fmtW(s.w);
+  return s.r == null ? w : `${w}<small>×${s.r}</small>`;
+}
 const unitLabel = () => (S.settings.unit === "lb" ? "lb" : "كجم");
 
 /* ---------------- State ---------------- */
@@ -124,6 +134,7 @@ function defaultState() {
     },
     logs: {},
     overrides: {},
+    ranges: {},
     settings: { step: 2.5, unit: "kg", imported: DEFAULT_SOURCE, hideInstall: false, hideImport: false },
   };
 }
@@ -139,6 +150,7 @@ function normalizeState(s) {
     },
     logs: s.logs && typeof s.logs === "object" ? s.logs : {},
     overrides: s.overrides && typeof s.overrides === "object" ? s.overrides : {},
+    ranges: s.ranges && typeof s.ranges === "object" ? s.ranges : {},
     settings: { ...d.settings, ...(s.settings || {}) },
   };
 }
@@ -397,7 +409,9 @@ function cardHTML(ex, i, n, date, type) {
   let detail;
   if (sets.length) {
     detail = sets
-      .map((s) => (s.w == null ? `<span class="chip-w empty">–</span>` : `<span class="chip-w">${fmtW(s.w)}</span>`))
+      .map((s) =>
+        s.w == null && s.r == null ? `<span class="chip-w empty">–</span>` : `<span class="chip-w">${chipText(s)}</span>`
+      )
       .join("");
   } else {
     const last = lastSession(ex, date);
@@ -620,16 +634,26 @@ function renderSheet(newIndex = -1) {
   const last = lastSession(ex, d);
   const sets = currentSets();
   const rel = relativeWord(d);
+  const [rMin, rMax] = rangeFor(ex.id);
 
   const lastHTML = last
     ? `<div class="last-time"><span>آخر مرة، ${esc(fmtDayMonth.format(fromISO(last.date)))}:</span>${last.sets
-        .map((s) => `<span class="chip-w">${s.w == null ? "–" : fmtW(s.w)}</span>`)
+        .map((s) => `<span class="chip-w">${chipText(s)}</span>`)
         .join("")}</div>`
     : "";
 
+  const rangeHTML = `<div class="range">
+      <span class="range-label">نطاق العدات المستهدف</span>
+      <span class="range-in ltr">
+        <input class="rng" data-b="0" type="text" inputmode="numeric" autocomplete="off" value="${rMin ?? ""}" placeholder="–" aria-label="أقل عدد عدات" />
+        <i aria-hidden="true">–</i>
+        <input class="rng" data-b="1" type="text" inputmode="numeric" autocomplete="off" value="${rMax ?? ""}" placeholder="–" aria-label="أعلى عدد عدات" />
+      </span>
+    </div>`;
+
   const setsHTML = sets.length
     ? `<ol class="sets">${sets.map((s, i) => setRowHTML(s, i, last, sets, i === newIndex)).join("")}</ol>`
-    : `<div class="sets-empty"><span class="num">0</span>أضف أول مجموعة وسجل وزنها.</div>`;
+    : `<div class="sets-empty"><span class="num">0</span>أضف أول مجموعة وسجل وزنها وعداتها.</div>`;
 
   sheet.innerHTML = `
     <div class="sheet-grip" aria-hidden="true"></div>
@@ -640,30 +664,63 @@ function renderSheet(newIndex = -1) {
     </header>
     <div class="sheet-body" id="sheet-body">
       ${lastHTML}
+      ${rangeHTML}
       ${setsHTML}
+      <p class="range-hint" id="range-hint" hidden></p>
     </div>
     <footer class="sheet-foot">
       <button class="btn btn-primary btn-block add-set" data-action="add-set">${I.plus} أضف مجموعة</button>
     </footer>`;
+  updateRangeHint();
+}
+
+/* rep range per exercise: S.ranges[exId] = [min, max] */
+function rangeFor(id) {
+  const r = S.ranges[id];
+  return Array.isArray(r) ? r : [null, null];
+}
+function updateRangeHint() {
+  const el = $("#range-hint");
+  if (!el || !ui.sheetEx) return;
+  const [, max] = rangeFor(ui.sheetEx.id);
+  const sets = currentSets();
+  const lastR = sets[sets.length - 1]?.r;
+  if (max && lastR != null && lastR >= max) {
+    el.textContent = `وصلت ${lastR} عدة في آخر مجموعة، وهذا أعلى النطاق. جرّب وزنًا أعلى في الجلسة الجاية.`;
+    el.hidden = false;
+  } else el.hidden = true;
 }
 
 function placeholderFor(i, last, sets) {
   const s = suggestedWeight(i, sets, last);
   return s != null ? fmtW(s) : "0";
 }
+function repsPlaceholder(i, last, sets) {
+  const s = suggestedReps(i, sets, last);
+  return s != null ? String(s) : "0";
+}
+
+function stepperHTML(k, i, value, ph) {
+  const isR = k === "r";
+  const what = isR ? "العدات" : "الوزن";
+  return `<div class="stepper ${isR ? "stepper-r" : ""}">
+      <button class="step" data-action="step" data-k="${k}" data-i="${i}" data-dir="-1" aria-label="إنقاص ${what}">${I.minus}</button>
+      <label class="w-field">
+        <span class="sr-only">${isR ? "عدات" : "وزن"} المجموعة ${i + 1}</span>
+        <input class="w-input" data-k="${k}" data-i="${i}" type="text" inputmode="${isR ? "numeric" : "decimal"}" enterkeyhint="done" autocomplete="off"
+          value="${isR ? fmtR(value) : fmtW(value)}" placeholder="${ph}" />
+        <span class="w-unit">${isR ? "عدة" : unitLabel()}</span>
+      </label>
+      <button class="step" data-action="step" data-k="${k}" data-i="${i}" data-dir="1" aria-label="زيادة ${what}">${I.plus}</button>
+    </div>`;
+}
 
 function setRowHTML(s, i, last, sets, isNew) {
   return `<li class="set ${isNew ? "is-new" : ""}" data-i="${i}">
     <span class="set-no" aria-hidden="true">${i + 1}</span>
-    <div class="stepper">
-      <button class="step" data-action="step" data-i="${i}" data-dir="-1" aria-label="إنقاص الوزن">${I.minus}</button>
-      <label class="w-field">
-        <span class="sr-only">وزن المجموعة ${i + 1}</span>
-        <input class="w-input" data-i="${i}" type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off"
-          value="${fmtW(s.w)}" placeholder="${placeholderFor(i, last, sets)}" />
-        <span class="w-unit">${unitLabel()}</span>
-      </label>
-      <button class="step" data-action="step" data-i="${i}" data-dir="1" aria-label="زيادة الوزن">${I.plus}</button>
+    <div class="set-fields">
+      ${stepperHTML("w", i, s.w, placeholderFor(i, last, sets))}
+      ${stepperHTML("r", i, s.r, repsPlaceholder(i, last, sets))}
     </div>
     <button class="icon-btn danger" data-action="del-set" data-i="${i}" aria-label="حذف المجموعة ${i + 1}">${I.trash}</button>
   </li>`;
@@ -675,7 +732,8 @@ function addSet() {
   const i = entry.sets.length;
   const last = lastSession(ex, ui.date);
   const w = entry.sets[i - 1]?.w ?? last?.sets?.[i]?.w ?? last?.sets?.[last.sets.length - 1]?.w ?? null;
-  entry.sets.push({ w });
+  const r = entry.sets[i - 1]?.r ?? last?.sets?.[i]?.r ?? last?.sets?.[last.sets.length - 1]?.r ?? null;
+  entry.sets.push({ w, r });
   save();
   renderSheet(i);
   const body = $("#sheet-body");
@@ -706,28 +764,34 @@ function deleteSet(i) {
   });
 }
 
-// Suggested weight for an empty set: same set last session, else the set before it.
+// Suggestions for an empty field: same set last session, else the set before it (reps also fall back to the range minimum).
 function suggestedWeight(i, sets, last) {
   return last?.sets?.[i]?.w ?? sets[i - 1]?.w ?? null;
 }
+function suggestedReps(i, sets, last) {
+  return last?.sets?.[i]?.r ?? sets[i - 1]?.r ?? rangeFor(ui.sheetEx?.id)[0] ?? null;
+}
 
-function stepSet(i, dir) {
+function stepSet(i, dir, k = "w") {
   const entry = ensureEntry(ui.date, ui.sheetEx);
   const set = entry.sets[i];
   if (!set) return;
-  const step = Number(S.settings.step) || 2.5;
-  let w;
-  if (set.w == null) {
-    // first tap on an empty set accepts the suggestion; with no suggestion it starts from one step
-    const ref = suggestedWeight(i, entry.sets, lastSession(ui.sheetEx, ui.date));
-    w = ref ? ref : dir > 0 ? step : 0;
+  const isR = k === "r";
+  const step = isR ? 1 : Number(S.settings.step) || 2.5;
+  const cur = set[k];
+  let v;
+  if (cur == null) {
+    // first tap on an empty field accepts the suggestion; with no suggestion it starts from one step
+    const last = lastSession(ui.sheetEx, ui.date);
+    const ref = isR ? suggestedReps(i, entry.sets, last) : suggestedWeight(i, entry.sets, last);
+    v = ref ? ref : dir > 0 ? step : 0;
   } else {
-    w = set.w + dir * step;
+    v = cur + dir * step;
   }
-  set.w = Math.max(0, Math.round(w * 100) / 100);
+  set[k] = isR ? Math.max(0, Math.round(v)) : Math.max(0, Math.round(v * 100) / 100);
   save();
-  const input = sheet.querySelector(`.w-input[data-i="${i}"]`);
-  if (input) input.value = fmtW(set.w);
+  const input = sheet.querySelector(`.w-input[data-k="${k}"][data-i="${i}"]`);
+  if (input) input.value = isR ? fmtR(set[k]) : fmtW(set[k]);
   refreshPlaceholders();
 }
 
@@ -736,8 +800,10 @@ function refreshPlaceholders() {
   const sets = currentSets();
   const last = lastSession(ui.sheetEx, ui.date);
   sheet.querySelectorAll(".w-input").forEach((inp) => {
-    inp.placeholder = placeholderFor(Number(inp.dataset.i), last, sets);
+    const i = Number(inp.dataset.i);
+    inp.placeholder = inp.dataset.k === "r" ? repsPlaceholder(i, last, sets) : placeholderFor(i, last, sets);
   });
+  updateRangeHint();
 }
 
 /* ---------------- Modal ---------------- */
@@ -1171,7 +1237,7 @@ document.addEventListener("click", (e) => {
       deleteSet(Number(el.dataset.i));
       break;
     case "step":
-      stepSet(Number(el.dataset.i), Number(el.dataset.dir));
+      stepSet(Number(el.dataset.i), Number(el.dataset.dir), el.dataset.k || "w");
       break;
     case "edit-on":
       ui.editing = true;
@@ -1266,28 +1332,53 @@ document.addEventListener("click", (e) => {
 });
 
 // weight typing: save on every keystroke, no re-render (keeps focus and keyboard)
+// typing: save on every keystroke, no re-render (keeps focus and keyboard)
 sheet.addEventListener("input", (e) => {
+  if (!ui.sheetEx) return;
+  const rng = e.target.closest(".rng");
+  if (rng) {
+    const r = [...rangeFor(ui.sheetEx.id)];
+    r[Number(rng.dataset.b)] = parseR(rng.value) || null;
+    if (r[0] == null && r[1] == null) delete S.ranges[ui.sheetEx.id];
+    else S.ranges[ui.sheetEx.id] = r;
+    save();
+    refreshPlaceholders();
+    return;
+  }
   const inp = e.target.closest(".w-input");
-  if (!inp || !ui.sheetEx) return;
+  if (!inp) return;
   const entry = ensureEntry(ui.date, ui.sheetEx);
   const set = entry.sets[Number(inp.dataset.i)];
   if (!set) return;
-  set.w = parseW(inp.value);
+  if (inp.dataset.k === "r") set.r = parseR(inp.value);
+  else set.w = parseW(inp.value);
   save();
   refreshPlaceholders();
 });
 sheet.addEventListener("focusin", (e) => {
-  const inp = e.target.closest(".w-input");
+  const inp = e.target.closest(".w-input, .rng");
   if (inp) setTimeout(() => inp.select(), 0);
 });
 sheet.addEventListener("focusout", (e) => {
+  if (!ui.sheetEx) return;
+  const rng = e.target.closest(".rng");
+  if (rng) {
+    const r = rangeFor(ui.sheetEx.id);
+    // keep min <= max
+    if (r[0] != null && r[1] != null && r[0] > r[1]) {
+      S.ranges[ui.sheetEx.id] = [r[1], r[0]];
+      save();
+      sheet.querySelectorAll(".rng").forEach((x) => (x.value = S.ranges[ui.sheetEx.id][Number(x.dataset.b)]));
+    } else rng.value = r[Number(rng.dataset.b)] ?? "";
+    return;
+  }
   const inp = e.target.closest(".w-input");
-  if (!inp || !ui.sheetEx) return;
+  if (!inp) return;
   const set = currentSets()[Number(inp.dataset.i)];
-  if (set) inp.value = fmtW(set.w);
+  if (set) inp.value = inp.dataset.k === "r" ? fmtR(set.r) : fmtW(set.w);
 });
 sheet.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && e.target.closest(".w-input")) {
+  if (e.key === "Enter" && e.target.closest(".w-input, .rng")) {
     e.preventDefault();
     e.target.blur();
   }
