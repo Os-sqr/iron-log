@@ -344,7 +344,7 @@ button {
   line-height: 1.15;
 }
 .plate-label .wd {
-  font-size: 11.5px;
+  font-size: 10.5px;
   color: var(--dust);
 }
 .plate-label .dn {
@@ -379,6 +379,9 @@ button {
 }
 .cycle-nav button:active {
   color: var(--chalk);
+}
+.cycle-nav button:disabled {
+  opacity: 0.3;
 }
 .cycle-nav svg {
   width: 16px;
@@ -1240,7 +1243,7 @@ button {
 .hist-date small {
   font-size: 11.5px;
   color: var(--dust);
-  margin-top: 4px;
+  margin-bottom: 4px;
 }
 .hist-main .t {
   font-family: var(--font-num);

@@ -67,12 +67,6 @@ const addDays = (s, n) => {
 };
 const diffDays = (a, b) => Math.round((fromISO(b) - fromISO(a)) / 864e5);
 
-const LOCALE = "ar-u-ca-gregory-nu-latn";
-const fmtLong = new Intl.DateTimeFormat(LOCALE, { weekday: "long", day: "numeric", month: "long" });
-const fmtDayMonth = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "long" });
-const fmtMonthYear = new Intl.DateTimeFormat(LOCALE, { month: "long", year: "numeric" });
-const fmtWeekday = new Intl.DateTimeFormat(LOCALE, { weekday: "long" });
-const WD_SHORT = ["أحد", "اثنين", "ثلاثاء", "أربعاء", "خميس", "جمعة", "سبت"];
 
 /* ---------------- Arabic counting ---------------- */
 // forms: [one, two, few(3-10), many(11+)]
@@ -188,6 +182,18 @@ const ui = {
 function cycleDay(date) {
   const n = diffDays(S.cycleStart, date);
   return (((n % 7) + 7) % 7) + 1;
+}
+// Cycles are numbered from the first one that has a logged set (or the current one).
+function cycleIndex(date) {
+  return Math.floor(diffDays(S.cycleStart, date) / 7);
+}
+function cycleNo(date) {
+  let base = cycleIndex(todayISO());
+  for (const k of Object.keys(S.logs)) if (hasSets(k)) base = Math.min(base, cycleIndex(k));
+  return cycleIndex(date) - base + 1;
+}
+function dayLabel(date) {
+  return `يوم ${cycleDay(date)} من الدورة ${cycleNo(date)}`;
 }
 function hasSets(date) {
   const log = S.logs[date];
@@ -305,14 +311,13 @@ function renderToday() {
 
   const dates = cycleDates(d);
   const plates = dates
-    .map((pd) => {
+    .map((pd, i) => {
       const t = typeFor(pd);
-      const dt = fromISO(pd);
       const cls = ["plate", pd === d ? "is-selected" : "", pd === todayISO() ? "is-today" : ""].join(" ");
       return `<button class="${cls}" data-t="${t}" data-action="pick" data-date="${pd}"
-          aria-label="${esc(fmtLong.format(dt))}، ${TYPE_NAME[t]}" ${pd === d ? 'aria-current="date"' : ""}>
+          aria-label="اليوم ${i + 1}، ${TYPE_NAME[t]}${pd === todayISO() ? "، اليوم الحالي" : ""}" ${pd === d ? 'aria-current="date"' : ""}>
           <span class="plate-disc">${hasSets(pd) ? '<i class="plate-logged"></i>' : ""}</span>
-          <span class="plate-label"><span class="wd">${WD_SHORT[dt.getDay()]}</span><span class="dn">${dt.getDate()}</span></span>
+          <span class="plate-label"><span class="wd">يوم</span><span class="dn">${i + 1}</span></span>
         </button>`;
     })
     .join("");
@@ -322,7 +327,7 @@ function renderToday() {
     const nx = nextTraining(d);
     if (nx) {
       const when = nx.inDays === 1 ? "غدًا" : `بعد ${countText(nx.inDays, "day")}`;
-      note = `<p class="hero-note">يوم راحة. التمرين القادم <strong class="ltr">${TYPE_NAME[nx.type]}</strong> ${when}، يوم ${fmtWeekday.format(fromISO(nx.date))}.</p>`;
+      note = `<p class="hero-note">يوم راحة. التمرين القادم <strong class="ltr">${TYPE_NAME[nx.type]}</strong> ${when}، في اليوم ${cycleDay(nx.date)}${cycleNo(nx.date) !== cycleNo(d) ? " من الدورة التالية" : ""}.</p>`;
     }
   }
 
@@ -335,7 +340,7 @@ function renderToday() {
     body = `
       <div class="rest-panel">
         <h2>تريد تسجيل تمرين في هذا اليوم؟</h2>
-        <p>اختر نوع التمرين وسيُحفظ لهذا التاريخ فقط، دون أن يتغير جدولك.</p>
+        <p>اختر نوع التمرين وسيُحفظ لهذا اليوم فقط، دون أن يتغير جدولك.</p>
         <div class="row">
           <button class="btn-type a" data-action="set-type" data-type="anterior">Anterior</button>
           <button class="btn-type p" data-action="set-type" data-type="posterior">Posterior</button>
@@ -367,7 +372,7 @@ function renderToday() {
     <div class="view">
       ${installBanner()}
       <header class="topbar">
-        <div class="date-line">${rel ? `<strong>${rel}</strong>، ` : ""}${esc(fmtLong.format(fromISO(d)))}</div>
+        <div class="date-line">${rel ? `<strong>${rel}</strong>، ` : ""}الدورة ${cycleNo(d)}</div>
         ${isToday ? "" : `<button class="today-chip" data-action="go-today">العودة لليوم</button>`}
       </header>
 
@@ -383,7 +388,7 @@ function renderToday() {
       <section class="bar" aria-label="أيام الدورة">
         <div class="bar-days">${plates}</div>
         <div class="cycle-nav">
-          <button data-action="cycle" data-dir="-1">${I.chevR} الدورة السابقة</button>
+          <button data-action="cycle" data-dir="-1" ${cycleNo(d) <= 1 ? "disabled" : ""}>${I.chevR} الدورة السابقة</button>
           <button data-action="cycle" data-dir="1">الدورة التالية ${I.chevL}</button>
         </div>
       </section>
@@ -462,26 +467,25 @@ function renderHistory() {
   if (!dates.length) {
     app.innerHTML = `<div class="view">
       <h1 class="page-title">السجل</h1>
-      <div class="empty-state"><h2>لا يوجد سجل بعد</h2><p>كل مجموعة تسجلها من شاشة التمرين تظهر هنا مع تاريخها.</p>
+      <div class="empty-state"><h2>لا يوجد سجل بعد</h2><p>كل مجموعة تسجلها من شاشة التمرين تظهر هنا برقم يومها ودورتها.</p>
       <button class="btn btn-ghost" data-action="tab" data-tab="today">ابدأ تمرين اليوم</button></div></div>`;
     return;
   }
   let html = "";
-  let month = "";
+  let group = null;
   let totalSets = 0;
   for (const d of dates) {
-    const dt = fromISO(d);
-    const m = fmtMonthYear.format(dt);
-    if (m !== month) {
-      if (month) html += "</ul>";
-      html += `<h2 class="month">${esc(m)}</h2><ul class="hist">`;
-      month = m;
+    const c = cycleNo(d);
+    if (c !== group) {
+      if (group !== null) html += "</ul>";
+      html += `<h2 class="month">الدورة ${c}</h2><ul class="hist">`;
+      group = c;
     }
     const t = S.logs[d].type || typeFor(d);
     const sum = daySummary(d);
     totalSets += sum.sets;
     html += `<li><button class="hist-item" data-action="open-date" data-date="${d}">
-        <span class="hist-date"><span class="num">${dt.getDate()}</span><small>${WD_SHORT[dt.getDay()]}</small></span>
+        <span class="hist-date"><small>يوم</small><span class="num">${cycleDay(d)}</span></span>
         <span class="hist-main"><span class="t ${TYPE_CLS[t] || ""}">${TYPE_NAME[t] || ""}</span>
           <span class="s">${countText(sum.ex, "ex")}، ${countText(sum.sets, "set")}</span></span>
         ${I.chevL}
@@ -633,11 +637,10 @@ function renderSheet(newIndex = -1) {
   const type = typeFor(d);
   const last = lastSession(ex, d);
   const sets = currentSets();
-  const rel = relativeWord(d);
   const [rMin, rMax] = rangeFor(ex.id);
 
   const lastHTML = last
-    ? `<div class="last-time"><span>آخر مرة، ${esc(fmtDayMonth.format(fromISO(last.date)))}:</span>${last.sets
+    ? `<div class="last-time"><span>آخر مرة، ${dayLabel(last.date)}:</span>${last.sets
         .map((s) => `<span class="chip-w">${chipText(s)}</span>`)
         .join("")}</div>`
     : "";
@@ -660,7 +663,7 @@ function renderSheet(newIndex = -1) {
     <header class="sheet-head">
       <h2 id="sheet-title" class="ltr">${esc(ex.name)}</h2>
       <button class="sheet-close" data-action="close-sheet">تم</button>
-      <div class="sub"><i class="type-dot"></i><span><span class="ltr">${TYPE_NAME[type]}</span>، ${rel ? rel + "، " : ""}${esc(fmtDayMonth.format(fromISO(d)))}</span></div>
+      <div class="sub"><i class="type-dot"></i><span><span class="ltr">${TYPE_NAME[type]}</span>، ${dayLabel(d)}</span></div>
     </header>
     <div class="sheet-body" id="sheet-body">
       ${lastHTML}
@@ -854,8 +857,8 @@ function typeMenu() {
     })
     .join("");
   openModal(
-    `<h2>نوع تمرين ${esc(fmtDayMonth.format(fromISO(d)))}</h2>
-     <p>التغيير يخص هذا التاريخ فقط. جدول الأيام السبعة يبقى كما هو.</p>
+    `<h2>نوع تمرين ${dayLabel(d)}</h2>
+     <p>التغيير يخص هذا اليوم فقط. جدول الأيام السبعة يبقى كما هو.</p>
      <div class="choice-list">${opts}</div>`,
     {
       pick: (el) => {
