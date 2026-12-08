@@ -624,6 +624,7 @@ function closeSheet() {
   setTimeout(() => {
     if (!ui.sheetEx) sheet.hidden = true;
   }, 420);
+  if (pendingReload) return location.reload();
   render();
 }
 
@@ -1194,6 +1195,8 @@ document.addEventListener("click", (e) => {
     case "tab":
       ui.tab = el.dataset.tab;
       ui.editing = false;
+      // The workout tab always opens on today, even after browsing old days.
+      if (ui.tab === "today") ui.date = todayISO();
       render();
       window.scrollTo(0, 0);
       break;
@@ -1457,25 +1460,86 @@ $("#file-backup").addEventListener("change", (e) => {
   });
 })();
 
-// Keep "today" correct when the app is reopened on a new day; flush data when hidden.
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden") {
-    save();
-    return;
-  }
+/* ---------------- Resume ----------------
+   iOS keeps a home-screen app frozen in memory for days, and visibilitychange
+   does not always fire when it comes back. So the app also watches for gaps in
+   a one-minute timer: a gap means it was frozen. After a long break it opens
+   on today's workout, whatever was on screen before. */
+const AWAY_RESET_MS = 10 * 60 * 1000;
+let lastSeen = Date.now();
+let pendingReload = false;
+
+function goToday() {
+  ui.tab = "today";
+  ui.date = todayISO();
+  ui.lastToday = ui.date;
+  ui.editing = false;
+  if (ui.sheetEx) closeSheet();
+  else render();
+  window.scrollTo(0, 0);
+}
+
+function onResume() {
+  const away = Date.now() - lastSeen;
+  lastSeen = Date.now();
+  if (pendingReload && !ui.sheetEx) return location.reload();
+  checkForUpdate();
+  if (away >= AWAY_RESET_MS) return goToday();
   const t = todayISO();
   if (t !== ui.lastToday) {
     if (ui.date === ui.lastToday) ui.date = t;
     ui.lastToday = t;
     if (!ui.sheetEx) render();
   }
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") {
+    save();
+    lastSeen = Date.now();
+    return;
+  }
+  onResume();
 });
-window.addEventListener("pagehide", save);
+window.addEventListener("pageshow", (e) => {
+  if (e.persisted) onResume();
+});
+window.addEventListener("focus", onResume);
+window.addEventListener("pagehide", () => {
+  save();
+  lastSeen = Date.now();
+});
+setInterval(() => {
+  if (document.visibilityState !== "visible") return;
+  if (Date.now() - lastSeen > 2 * 60 * 1000) onResume();
+  else lastSeen = Date.now();
+}, 60 * 1000);
+
+/* ---------------- Updates ----------------
+   A new version installs in the background. The page reloads by itself when
+   it is safe (no exercise sheet open), so nobody has to close the app twice. */
+let swReg = null;
+function checkForUpdate() {
+  swReg?.update().catch(() => {});
+}
+function applyUpdate() {
+  if (ui.sheetEx) pendingReload = true;
+  else location.reload();
+}
 
 /* ---------------- Boot ---------------- */
 render();
 
 if ("serviceWorker" in navigator && location.protocol !== "file:") {
-  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (hadController) applyUpdate();
+  });
+  window.addEventListener("load", () =>
+    navigator.serviceWorker
+      .register("sw.js")
+      .then((r) => (swReg = r))
+      .catch(() => {})
+  );
 }
 if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
