@@ -6,7 +6,7 @@
    ========================================================= */
 
 const STORE_KEY = "ironlog.v1";
-const APP_VERSION = "1.2";
+const APP_VERSION = "1.3";
 
 // Fixed 7-day order that repeats; it advances one step per calendar day.
 const SCHEDULE = ["anterior", "posterior", "rest", "anterior", "posterior", "rest", "rest"];
@@ -119,6 +119,10 @@ function parseR(s) {
   return n == null ? null : Math.min(Math.round(n), 999);
 }
 // "60 ×10" style label for a set; either half may be missing
+function chipHTML(s) {
+  if (s.w == null && s.r == null) return `<span class="chip-w empty">–</span>`;
+  return `<span class="chip-w ${s.t === "w" ? "is-warm" : ""}">${chipText(s)}</span>`;
+}
 function chipText(s) {
   const w = s.w == null ? "–" : fmtW(s.w);
   return s.r == null ? w : `${w}<small>×${s.r}</small>`;
@@ -281,7 +285,21 @@ function lastSession(ex, before) {
   }
   return null;
 }
-// Heaviest set ever logged for this exercise before `before` (ties go to more reps).
+// Every earlier session of this exercise, newest first.
+function sessionsOf(ex, before, limit = 60) {
+  const key = norm(ex.name);
+  const out = [];
+  for (const d of Object.keys(S.logs).sort().reverse()) {
+    if (d >= before) continue;
+    const exs = S.logs[d].ex || {};
+    let hit = exs[ex.id];
+    if (!hit?.sets?.length) hit = Object.values(exs).find((e) => norm(e.name) === key && e.sets?.length);
+    if (hit?.sets?.length) out.push({ date: d, sets: hit.sets });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+// Heaviest set ever logged for this exercise before `before` (ties go to more reps). Warm-ups don't count.
 function bestBefore(ex, before) {
   const key = norm(ex.name);
   let best = null;
@@ -290,7 +308,7 @@ function bestBefore(ex, before) {
     for (const [id, e] of Object.entries(log.ex || {})) {
       if (id !== ex.id && norm(e.name) !== key) continue;
       for (const s of e.sets || []) {
-        if (!s.w) continue;
+        if (!s.w || s.t === "w") continue;
         const r = s.r || 0;
         if (!best || s.w > best.w || (s.w === best.w && r > best.r)) best = { w: s.w, r };
       }
@@ -304,7 +322,7 @@ function prIndex(sets, best) {
   let idx = -1,
     top = best;
   sets.forEach((s, i) => {
-    if (!s.w) return;
+    if (!s.w || s.t === "w") return;
     const r = s.r || 0;
     if (s.w > top.w || (s.w === top.w && r > top.r)) {
       top = { w: s.w, r };
@@ -338,6 +356,18 @@ function render() {
   if (ui.tab === "today") renderToday();
   else if (ui.tab === "history") renderHistory();
   else renderSettings();
+  // After a day swipe the new day slides in from the side the finger came from.
+  if (ui.swipeIn) {
+    const v = app.querySelector(".view");
+    v.style.animation = "none";
+    v.style.transform = `translateX(${-ui.swipeIn * 60}px)`;
+    v.style.opacity = "0";
+    v.getBoundingClientRect();
+    v.style.transition = "transform 0.22s var(--ease-out), opacity 0.22s";
+    v.style.transform = "";
+    v.style.opacity = "";
+    ui.swipeIn = 0;
+  }
 }
 
 function relativeWord(date) {
@@ -421,6 +451,7 @@ function renderToday() {
   app.innerHTML = `
     <div class="view">
       ${installBanner()}
+      ${isToday ? backupBanner() : ""}
       <header class="topbar">
         <div class="date-line">${rel ? `<strong>${rel}</strong>، ` : ""}${esc(dayLabel(d))}</div>
         ${isToday ? "" : `<button class="today-chip" data-action="go-today">العودة لليوم</button>`}
@@ -466,11 +497,7 @@ function cardHTML(ex, i, n, date, type) {
     const pr = prIndex(sets, bestBefore(ex, date)) >= 0 ? `<span class="pr-chip">رقم جديد</span>` : "";
     detail =
       pr +
-      sets
-        .map((s) =>
-          s.w == null && s.r == null ? `<span class="chip-w empty">–</span>` : `<span class="chip-w">${chipText(s)}</span>`
-        )
-        .join("");
+      sets.map(chipHTML).join("");
   } else {
     const last = lastSession(ex, date);
     if (last) {
@@ -656,10 +683,18 @@ function renderSettings() {
         <p>تُحفظ كل مجموعة على هذا الجهاز لحظة تسجيلها، وتبقى بعد إغلاق التطبيق. احتفظ بنسخة احتياطية إذا كنت ستغير جوالك.</p>
         <div class="btn-stack">
           <button class="btn btn-ghost" data-action="backup">تنزيل نسخة احتياطية</button>
+          <button class="btn btn-ghost" data-action="export-xlsx">تصدير السجل إلى Excel</button>
           <button class="btn btn-ghost" data-action="restore">استعادة من نسخة احتياطية</button>
           <button class="btn btn-danger" data-action="wipe">حذف كل البيانات</button>
         </div>
-        <div class="status-line" id="persist-status"><i class="warn"></i>جارٍ التحقق من التخزين…</div>
+        <div class="status-line"><i class="${backupAgeDays() !== null && backupAgeDays() < BACKUP_EVERY_DAYS ? "" : "warn"}"></i>${
+          backupAgeDays() === null
+            ? "ما نزّلت نسخة احتياطية للحين"
+            : backupAgeDays() === 0
+              ? "آخر نسخة احتياطية: اليوم"
+              : `آخر نسخة احتياطية: قبل ${countText(backupAgeDays(), "day")}`
+        }</div>
+        <div class="status-line" id="persist-status" style="margin-top:6px"><i class="warn"></i>جارٍ التحقق من التخزين…</div>
       </div>
     </section>
 
@@ -743,9 +778,7 @@ function renderSheet(newIndex = -1) {
         value="${esc(S.notes[ex.id] || "")}" placeholder="ملاحظة، مثل رقم المقعد أو المسكة" /></label>`;
 
   const lastHTML = last
-    ? `<div class="last-time"><span>آخر مرة، ${dayLabel(last.date)}:</span>${last.sets
-        .map((s) => `<span class="chip-w">${chipText(s)}</span>`)
-        .join("")}</div>`
+    ? `<div class="last-time"><span>آخر مرة، ${dayLabel(last.date)}:</span>${last.sets.map(chipHTML).join("")}</div>`
     : "";
 
   const rangeHTML = `<div class="range">
@@ -775,6 +808,7 @@ function renderSheet(newIndex = -1) {
     <div class="sheet-body" id="sheet-body">
       ${noteHTML}
       ${lastHTML}
+      ${historyHTML(ex, d)}
       ${rangeHTML}
       ${setsHTML}
       <p class="range-hint" id="range-hint" hidden></p>
@@ -787,12 +821,22 @@ function renderSheet(newIndex = -1) {
   placeRest();
 }
 
+// All earlier sessions, folded away under the "last time" box (shown when there are 2 or more).
+function historyHTML(ex, d) {
+  const all = sessionsOf(ex, d);
+  if (all.length < 2) return "";
+  const rows = all
+    .map((x) => `<li><span class="h-date">${esc(dayLabel(x.date))}</span><span class="h-sets">${x.sets.map(chipHTML).join("")}</span></li>`)
+    .join("");
+  return `<details class="ex-hist"><summary>كل الجلسات السابقة <span class="num">${all.length}</span></summary><ol>${rows}</ol></details>`;
+}
+
 function copyLast() {
   const ex = ui.sheetEx;
   const last = lastSession(ex, ui.date);
   if (!last) return;
   const entry = ensureEntry(ui.date, ex);
-  entry.sets = last.sets.map((s) => ({ w: s.w ?? null, r: s.r ?? null }));
+  entry.sets = last.sets.map((s) => (s.t === "w" ? { w: s.w ?? null, r: s.r ?? null, t: "w" } : { w: s.w ?? null, r: s.r ?? null }));
   save();
   haptic();
   renderSheet();
@@ -860,7 +904,8 @@ function stepperHTML(k, i, value, ph) {
 function setRowHTML(s, i, last, sets, isNew) {
   return `<li class="set ${isNew ? "is-new" : ""} ${i === ui.prIdx ? "is-pr" : ""}" data-i="${i}">
     <span class="pr-tag">رقم جديد</span>
-    <span class="set-no" aria-hidden="true">${i + 1}</span>
+    <button class="set-no ${s.t === "w" ? "is-warm" : ""}" data-action="set-warm" data-i="${i}" aria-pressed="${s.t === "w"}"
+      aria-label="المجموعة ${i + 1}${s.t === "w" ? "، إحماء" : ""}. اضغط لتعليمها إحماء أو إلغاء ذلك">${s.t === "w" ? "إحماء" : i + 1}</button>
     <div class="set-fields">
       ${stepperHTML("w", i, s.w, placeholderFor(i, last, sets))}
       ${stepperHTML("r", i, s.r, repsPlaceholder(i, last, sets))}
@@ -1274,27 +1319,86 @@ function importPreview(found, fileName) {
 }
 
 /* ---------------- Backup / restore ---------------- */
-async function backup() {
-  const data = JSON.stringify({ app: "ironlog", exportedAt: new Date().toISOString(), state: S }, null, 1);
-  const name = `ironlog-backup-${todayISO()}.json`;
-  const file = new File([data], name, { type: "application/json" });
+// Share sheet on iPhone (Save to Files, AirDrop...), plain download elsewhere. False if cancelled.
+async function shareFile(file, doneMsg) {
   try {
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       await navigator.share({ files: [file], title: "Iron Log" });
-      return;
+      return true;
     }
   } catch (e) {
-    if (e.name === "AbortError") return;
+    if (e.name === "AbortError") return false;
   }
   const url = URL.createObjectURL(file);
   const a = document.createElement("a");
   a.href = url;
-  a.download = name;
+  a.download = file.name;
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
-  toast("تم تنزيل النسخة الاحتياطية");
+  toast(doneMsg);
+  return true;
+}
+async function backup() {
+  const data = JSON.stringify({ app: "ironlog", exportedAt: new Date().toISOString(), state: S }, null, 1);
+  const file = new File([data], `ironlog-backup-${todayISO()}.json`, { type: "application/json" });
+  if (await shareFile(file, "تم تنزيل النسخة الاحتياطية")) {
+    S.settings.lastBackup = Date.now();
+    S.settings.backupSnooze = 0;
+    save();
+    render();
+  }
+}
+
+/* One row per set, for opening the log in Excel or Numbers. */
+async function exportXlsx() {
+  const dates = Object.keys(S.logs).filter(hasSets).sort();
+  if (!dates.length) return toast("ما فيه تمارين مسجلة للتصدير");
+  try {
+    await loadXLSX();
+  } catch (e) {
+    return toast("ما قدرت أحمّل مكتبة Excel. تأكد من الاتصال وجرب مرة ثانية");
+  }
+  const unit = S.settings.unit === "lb" ? "lb" : "kg";
+  const rows = [["التاريخ", "اليوم", "النوع", "التمرين", "المجموعة", "الوزن", "الوحدة", "العدات", "إحماء", "ملاحظة"]];
+  for (const d of dates) {
+    const log = S.logs[d];
+    const type = TYPE_NAME[log.type || typeFor(d)] || "";
+    for (const [id, e] of Object.entries(log.ex || {})) {
+      (e.sets || []).forEach((s, i) =>
+        rows.push([d, WD_LONG[weekdayOf(d)], type, e.name, i + 1, s.w ?? "", unit, s.r ?? "", s.t === "w" ? "نعم" : "", S.notes[id] || ""])
+      );
+    }
+  }
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+  ws["!cols"] = [12, 10, 11, 26, 9, 8, 7, 8, 7, 26].map((wch) => ({ wch }));
+  const wb = XLSX.utils.book_new();
+  wb.Workbook = { Views: [{ RTL: true }] };
+  XLSX.utils.book_append_sheet(wb, ws, "السجل");
+  const buf = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+  const file = new File([buf], `ironlog-${todayISO()}.xlsx`, {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  });
+  await shareFile(file, "تم تنزيل ملف Excel");
+}
+
+/* The data lives only on this phone, so nudge for a backup every two weeks. */
+const BACKUP_EVERY_DAYS = 14;
+function backupAgeDays() {
+  return S.settings.lastBackup ? Math.floor((Date.now() - S.settings.lastBackup) / 864e5) : null;
+}
+function backupBanner() {
+  if (Object.keys(S.logs).filter(hasSets).length < 3) return "";
+  if (S.settings.backupSnooze && Date.now() < S.settings.backupSnooze) return "";
+  const age = backupAgeDays();
+  if (age !== null && age < BACKUP_EVERY_DAYS) return "";
+  const msg =
+    age === null
+      ? "تمارينك محفوظة على هذا الجوال بس. نزّل نسخة احتياطية عشان ما تضيع لو غيرته."
+      : `صار لك ${countText(age, "day")} بدون نسخة احتياطية.`;
+  return `<div class="banner" style="margin:0 0 14px"><p>${msg} <button class="link" data-action="backup">نزّل نسخة الحين</button></p>
+    <button class="x" data-action="snooze-backup" aria-label="ذكرني بعد أسبوع">${I.x}</button></div>`;
 }
 async function restore(file) {
   if (!file) return;
@@ -1390,6 +1494,24 @@ document.addEventListener("click", (e) => {
       break;
     case "copy-last":
       copyLast();
+      break;
+    case "set-warm": {
+      const set = currentSets()[Number(el.dataset.i)];
+      if (!set) break;
+      if (set.t === "w") delete set.t;
+      else set.t = "w";
+      save();
+      haptic();
+      renderSheet();
+      break;
+    }
+    case "export-xlsx":
+      exportXlsx();
+      break;
+    case "snooze-backup":
+      S.settings.backupSnooze = Date.now() + 7 * 864e5;
+      save();
+      render();
       break;
     case "rest-start":
       haptic();
@@ -1603,19 +1725,27 @@ $("#file-backup").addEventListener("change", (e) => {
   e.target.value = "";
 });
 
-// Pull the sheet down to close it (touch).
+// Gestures follow two phases: while the finger is down the element moves 1:1 with it
+// (no transition); on release it goes by distance OR flick speed, and a cancelled
+// gesture snaps back quickly.
+
+// Pull the sheet down to close it. The scrim fades with the drag.
 (() => {
   let y0 = null,
-    dy = 0;
+    dy = 0,
+    lastY = 0,
+    lastT = 0,
+    vy = 0;
   sheet.addEventListener(
     "touchstart",
     (e) => {
       const onHead = e.target.closest(".sheet-grip, .sheet-head");
       const body = $("#sheet-body");
       if (!onHead && body && body.scrollTop > 0) return;
-      if (e.target.closest("input, button")) return;
-      y0 = e.touches[0].clientY;
-      dy = 0;
+      if (e.target.closest("input, button, summary")) return;
+      y0 = lastY = e.touches[0].clientY;
+      lastT = e.timeStamp;
+      dy = vy = 0;
     },
     { passive: true }
   );
@@ -1623,21 +1753,115 @@ $("#file-backup").addEventListener("change", (e) => {
     "touchmove",
     (e) => {
       if (y0 == null) return;
-      dy = Math.max(0, e.touches[0].clientY - y0);
+      const y = e.touches[0].clientY;
+      const dt = e.timeStamp - lastT;
+      if (dt > 0) vy = 0.8 * ((y - lastY) / dt) + 0.2 * vy;
+      lastY = y;
+      lastT = e.timeStamp;
+      dy = Math.max(0, y - y0);
       if (dy > 0) {
         sheet.style.transition = "none";
         sheet.style.transform = `translateY(${dy}px)`;
+        scrim.style.transition = "none";
+        scrim.style.opacity = String(1 - Math.min(dy / sheet.offsetHeight, 1));
       }
     },
     { passive: true }
   );
-  sheet.addEventListener("touchend", () => {
+  const end = () => {
     if (y0 == null) return;
-    sheet.style.transition = "";
-    sheet.style.transform = "";
-    if (dy > 110) closeSheet();
     y0 = null;
-  });
+    const dismiss = dy > 110 || (dy > 24 && vy > 0.6);
+    sheet.style.transition = dismiss ? "" : "transform 0.2s var(--ease-out)";
+    sheet.style.transform = "";
+    scrim.style.transition = "";
+    scrim.style.opacity = "";
+    if (dismiss) closeSheet();
+    else setTimeout(() => (sheet.style.transition = ""), 220);
+  };
+  sheet.addEventListener("touchend", end);
+  sheet.addEventListener("touchcancel", end);
+})();
+
+// Swipe sideways on the workout screen to move one day. RTL: the next day sits to the
+// left, so dragging the page to the right brings it in.
+(() => {
+  let x0 = null,
+    y0 = 0,
+    lock = null,
+    view = null,
+    lastX = 0,
+    lastT = 0,
+    vx = 0;
+  const reset = () => {
+    x0 = null;
+    lock = null;
+  };
+  app.addEventListener(
+    "touchstart",
+    (e) => {
+      if (ui.tab !== "today" || ui.sheetEx || ui.editing || e.touches.length > 1) return;
+      if (e.target.closest("input, textarea, form")) return;
+      x0 = lastX = e.touches[0].clientX;
+      y0 = e.touches[0].clientY;
+      lastT = e.timeStamp;
+      vx = 0;
+      lock = null;
+      view = app.querySelector(".view");
+    },
+    { passive: true }
+  );
+  app.addEventListener(
+    "touchmove",
+    (e) => {
+      if (x0 == null || !view) return;
+      const x = e.touches[0].clientX;
+      const dx = x - x0;
+      const dy = e.touches[0].clientY - y0;
+      if (!lock) {
+        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+        lock = Math.abs(dx) > Math.abs(dy) * 1.2 ? "x" : "y";
+        if (lock === "x") {
+          view.style.animation = "none";
+          view.style.transition = "none";
+        }
+      }
+      if (lock !== "x") return;
+      const dt = e.timeStamp - lastT;
+      if (dt > 0) vx = 0.8 * ((x - lastX) / dt) + 0.2 * vx;
+      lastX = x;
+      lastT = e.timeStamp;
+      view.style.transform = `translateX(${dx}px)`;
+      view.style.opacity = String(1 - Math.min(Math.abs(dx) / window.innerWidth, 1) * 0.6);
+    },
+    { passive: true }
+  );
+  const end = () => {
+    if (x0 == null) return;
+    const dx = lastX - x0;
+    const wasX = lock === "x";
+    reset();
+    if (!wasX || !view) return;
+    const w = window.innerWidth;
+    const go = Math.abs(dx) > w * 0.25 || (Math.abs(dx) > 30 && Math.abs(vx) > 0.5);
+    if (!go) {
+      view.style.transition = "transform 0.2s var(--ease-out), opacity 0.2s";
+      view.style.transform = "";
+      view.style.opacity = "";
+      return;
+    }
+    const dir = dx > 0 ? 1 : -1;
+    view.style.transition = "transform 0.15s ease-out, opacity 0.15s";
+    view.style.transform = `translateX(${dir * w * 0.5}px)`;
+    view.style.opacity = "0";
+    setTimeout(() => {
+      ui.date = addDays(ui.date, dir);
+      ui.swipeIn = dir;
+      render();
+    }, 140);
+  };
+  app.addEventListener("touchend", end);
+  app.addEventListener("touchcancel", end);
 })();
 
 /* ---------------- Rest timer ----------------

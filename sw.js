@@ -1,5 +1,5 @@
 // Offline cache for Iron Log. Bump CACHE when shipping changes.
-const CACHE = "ironlog-v8";
+const CACHE = "ironlog-v9";
 const SHELL = [
   "./",
   "index.html",
