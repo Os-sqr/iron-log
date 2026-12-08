@@ -6,7 +6,7 @@
    ========================================================= */
 
 const STORE_KEY = "ironlog.v1";
-const APP_VERSION = "1.0";
+const APP_VERSION = "1.1";
 
 // Fixed 7-day order that repeats; it advances one step per calendar day.
 const SCHEDULE = ["anterior", "posterior", "rest", "anterior", "posterior", "rest", "rest"];
@@ -49,6 +49,8 @@ const I = {
   up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>',
   down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
   x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+  timer: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 2M9.5 2.5h5M12 2.5V6"/></svg>',
+  copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6M4 4v3.5h3.5"/></svg>',
   share: '<svg class="share-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M8 7l4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>',
 };
 
@@ -115,6 +117,7 @@ function chipText(s) {
   const w = s.w == null ? "–" : fmtW(s.w);
   return s.r == null ? w : `${w}<small>×${s.r}</small>`;
 }
+const fmtClock = (sec) => `${Math.floor(sec / 60)}:${pad(Math.max(0, sec % 60))}`;
 const unitLabel = () => (S.settings.unit === "lb" ? "lb" : "كجم");
 
 /* ---------------- State ---------------- */
@@ -129,7 +132,17 @@ function defaultState() {
     logs: {},
     overrides: {},
     ranges: {},
-    settings: { step: 2.5, unit: "kg", imported: DEFAULT_SOURCE, hideInstall: false, hideImport: false },
+    notes: {},
+    settings: {
+      step: 2.5,
+      unit: "kg",
+      imported: DEFAULT_SOURCE,
+      hideInstall: false,
+      hideImport: false,
+      rest: 90,
+      autoRest: true,
+      keepAwake: true,
+    },
   };
 }
 function normalizeState(s) {
@@ -145,6 +158,7 @@ function normalizeState(s) {
     logs: s.logs && typeof s.logs === "object" ? s.logs : {},
     overrides: s.overrides && typeof s.overrides === "object" ? s.overrides : {},
     ranges: s.ranges && typeof s.ranges === "object" ? s.ranges : {},
+    notes: s.notes && typeof s.notes === "object" ? s.notes : {},
     settings: { ...d.settings, ...(s.settings || {}) },
   };
 }
@@ -263,6 +277,38 @@ function lastSession(ex, before) {
     if (hit?.sets?.length) return { date: d, sets: hit.sets };
   }
   return null;
+}
+// Heaviest set ever logged for this exercise before `before` (ties go to more reps).
+function bestBefore(ex, before) {
+  const key = norm(ex.name);
+  let best = null;
+  for (const [d, log] of Object.entries(S.logs)) {
+    if (d >= before) continue;
+    for (const [id, e] of Object.entries(log.ex || {})) {
+      if (id !== ex.id && norm(e.name) !== key) continue;
+      for (const s of e.sets || []) {
+        if (!s.w) continue;
+        const r = s.r || 0;
+        if (!best || s.w > best.w || (s.w === best.w && r > best.r)) best = { w: s.w, r };
+      }
+    }
+  }
+  return best;
+}
+// Index of today's set that beats the old best, or -1. Only one set gets the badge: the top one.
+function prIndex(sets, best) {
+  if (!best) return -1;
+  let idx = -1,
+    top = best;
+  sets.forEach((s, i) => {
+    if (!s.w) return;
+    const r = s.r || 0;
+    if (s.w > top.w || (s.w === top.w && r > top.r)) {
+      top = { w: s.w, r };
+      idx = i;
+    }
+  });
+  return idx;
 }
 function daySummary(date) {
   const log = S.logs[date];
@@ -413,11 +459,14 @@ function cardHTML(ex, i, n, date, type) {
   }
   let detail;
   if (sets.length) {
-    detail = sets
-      .map((s) =>
-        s.w == null && s.r == null ? `<span class="chip-w empty">–</span>` : `<span class="chip-w">${chipText(s)}</span>`
-      )
-      .join("");
+    const pr = prIndex(sets, bestBefore(ex, date)) >= 0 ? `<span class="pr-chip">رقم جديد</span>` : "";
+    detail =
+      pr +
+      sets
+        .map((s) =>
+          s.w == null && s.r == null ? `<span class="chip-w empty">–</span>` : `<span class="chip-w">${chipText(s)}</span>`
+        )
+        .join("");
   } else {
     const last = lastSession(ex, date);
     if (last) {
@@ -430,6 +479,7 @@ function cardHTML(ex, i, n, date, type) {
   return `<li><button class="card ${sets.length ? "has-sets" : ""}" data-action="open-ex" data-id="${esc(ex.id)}">
       <span class="card-name ltr">${esc(ex.name)}</span>
       <span class="card-count"><span class="num">${sets.length}</span><small>${setWord(sets.length)}</small></span>
+      ${S.notes[ex.id] ? `<span class="card-note">${esc(S.notes[ex.id])}</span>` : ""}
       <span class="card-detail">${detail}</span>
     </button></li>`;
 }
@@ -518,6 +568,13 @@ function renderSettings() {
     .join("");
   const nA = S.templates.anterior.length;
   const nP = S.templates.posterior.length;
+  const rests = [60, 90, 120, 180]
+    .map((v) => `<button data-action="set-rest" data-v="${v}" aria-pressed="${S.settings.rest === v}">${fmtClock(v)}</button>`)
+    .join("");
+  const seg = (action, on, labels) =>
+    labels
+      .map(([v, l]) => `<button data-action="${action}" data-v="${v}" aria-pressed="${on === (v === "1")}">${l}</button>`)
+      .join("");
 
   app.innerHTML = `<div class="view">
     <h1 class="page-title">الإعدادات</h1>
@@ -556,6 +613,34 @@ function renderSettings() {
         <p class="label">وحدة الوزن</p>
         <div class="seg-wide" style="margin-top:10px">${units}</div>
       </div>
+    </section>
+
+    <section class="group">
+      <h2>أثناء التمرين</h2>
+      <div class="panel">
+        <p class="label">مدة الراحة بين المجموعات</p>
+        <div class="seg-wide num-seg" style="margin-top:10px">${rests}</div>
+      </div>
+      <div class="panel">
+        <p class="label">مؤقت الراحة</p>
+        <p>في الوضع التلقائي يبدأ العد كل ما أضفت مجموعة. وتقدر تشغله بنفسك من زر المؤقت في شاشة التمرين.</p>
+        <div class="seg-wide" style="margin-top:10px">${seg("set-autorest", S.settings.autoRest, [
+          ["1", "تلقائي"],
+          ["0", "يدوي"],
+        ])}</div>
+      </div>
+      ${
+        "wakeLock" in navigator
+          ? `<div class="panel">
+        <p class="label">إبقاء الشاشة شغالة</p>
+        <p>ما تنطفي الشاشة وشاشة التمرين مفتوحة أو المؤقت شغال.</p>
+        <div class="seg-wide" style="margin-top:10px">${seg("set-awake", S.settings.keepAwake, [
+          ["1", "تشغيل"],
+          ["0", "إيقاف"],
+        ])}</div>
+      </div>`
+          : ""
+      }
     </section>
 
     <section class="group">
@@ -610,7 +695,9 @@ function openSheet(id) {
   requestAnimationFrame(() => {
     sheet.classList.add("open");
     scrim.classList.add("open");
+    placeRest();
   });
+  keepAwake();
 }
 function closeSheet() {
   if (!ui.sheetEx) return;
@@ -625,6 +712,8 @@ function closeSheet() {
     if (!ui.sheetEx) sheet.hidden = true;
   }, 420);
   if (pendingReload) return location.reload();
+  placeRest();
+  keepAwake();
   render();
 }
 
@@ -639,6 +728,12 @@ function renderSheet(newIndex = -1) {
   const last = lastSession(ex, d);
   const sets = currentSets();
   const [rMin, rMax] = rangeFor(ex.id);
+  ui.best = bestBefore(ex, d);
+  ui.prIdx = prIndex(sets, ui.best);
+
+  const noteHTML = `<label class="note">${I.pen}<span class="sr-only">ملاحظة التمرين</span>
+      <input class="note-in" type="text" maxlength="120" enterkeyhint="done" autocomplete="off"
+        value="${esc(S.notes[ex.id] || "")}" placeholder="ملاحظة، مثل رقم المقعد أو المسكة" /></label>`;
 
   const lastHTML = last
     ? `<div class="last-time"><span>آخر مرة، ${dayLabel(last.date)}:</span>${last.sets
@@ -657,7 +752,11 @@ function renderSheet(newIndex = -1) {
 
   const setsHTML = sets.length
     ? `<ol class="sets">${sets.map((s, i) => setRowHTML(s, i, last, sets, i === newIndex)).join("")}</ol>`
-    : `<div class="sets-empty"><span class="num">0</span>أضف أول مجموعة وسجل وزنها وعداتها.</div>`;
+    : `<div class="sets-empty"><span class="num">0</span>أضف أول مجموعة وسجل وزنها وعداتها.${
+        last
+          ? `<button class="btn btn-ghost copy-last" data-action="copy-last">${I.copy} نفس آخر مرة، ${countText(last.sets.length, "set")}</button>`
+          : ""
+      }</div>`;
 
   sheet.innerHTML = `
     <div class="sheet-grip" aria-hidden="true"></div>
@@ -667,15 +766,47 @@ function renderSheet(newIndex = -1) {
       <div class="sub"><i class="type-dot"></i><span><span class="ltr">${TYPE_NAME[type]}</span>، ${dayLabel(d)}</span></div>
     </header>
     <div class="sheet-body" id="sheet-body">
+      ${noteHTML}
       ${lastHTML}
       ${rangeHTML}
       ${setsHTML}
       <p class="range-hint" id="range-hint" hidden></p>
     </div>
     <footer class="sheet-foot">
-      <button class="btn btn-primary btn-block add-set" data-action="add-set">${I.plus} أضف مجموعة</button>
+      <button class="btn btn-primary add-set" data-action="add-set">${I.plus} أضف مجموعة</button>
+      <button class="btn btn-ghost rest-btn" data-action="rest-start" aria-label="ابدأ مؤقت الراحة، ${fmtClock(S.settings.rest)}">${I.timer}<span class="num">${fmtClock(S.settings.rest)}</span></button>
     </footer>`;
   updateRangeHint();
+  placeRest();
+}
+
+function copyLast() {
+  const ex = ui.sheetEx;
+  const last = lastSession(ex, ui.date);
+  if (!last) return;
+  const entry = ensureEntry(ui.date, ex);
+  entry.sets = last.sets.map((s) => ({ w: s.w ?? null, r: s.r ?? null }));
+  save();
+  haptic();
+  renderSheet();
+  const date = ui.date;
+  toast(`نسخت ${countText(entry.sets.length, "set")} من آخر مرة`, () => {
+    const e = entryFor(date, ex.id);
+    if (e) e.sets = [];
+    pruneLog(date);
+    save();
+    if (ui.sheetEx?.id === ex.id) renderSheet();
+    else render();
+  });
+}
+
+function updatePR() {
+  if (!ui.sheetEx) return;
+  const idx = prIndex(currentSets(), ui.best);
+  if (idx === ui.prIdx) return;
+  sheet.querySelectorAll(".set").forEach((li) => li.classList.toggle("is-pr", Number(li.dataset.i) === idx));
+  if (idx >= 0) haptic();
+  ui.prIdx = idx;
 }
 
 /* rep range per exercise: S.ranges[exId] = [min, max] */
@@ -720,7 +851,8 @@ function stepperHTML(k, i, value, ph) {
 }
 
 function setRowHTML(s, i, last, sets, isNew) {
-  return `<li class="set ${isNew ? "is-new" : ""}" data-i="${i}">
+  return `<li class="set ${isNew ? "is-new" : ""} ${i === ui.prIdx ? "is-pr" : ""}" data-i="${i}">
+    <span class="pr-tag">رقم جديد</span>
     <span class="set-no" aria-hidden="true">${i + 1}</span>
     <div class="set-fields">
       ${stepperHTML("w", i, s.w, placeholderFor(i, last, sets))}
@@ -739,6 +871,9 @@ function addSet() {
   const r = entry.sets[i - 1]?.r ?? last?.sets?.[i]?.r ?? last?.sets?.[last.sets.length - 1]?.r ?? null;
   entry.sets.push({ w, r });
   save();
+  haptic();
+  // Logging a set usually means it was just done, so the rest starts now.
+  if (S.settings.autoRest) startRest();
   renderSheet(i);
   const body = $("#sheet-body");
   body.scrollTo({ top: body.scrollHeight, behavior: "smooth" });
@@ -808,6 +943,7 @@ function refreshPlaceholders() {
     inp.placeholder = inp.dataset.k === "r" ? repsPlaceholder(i, last, sets) : placeholderFor(i, last, sets);
   });
   updateRangeHint();
+  updatePR();
 }
 
 /* ---------------- Modal ---------------- */
@@ -1245,6 +1381,35 @@ document.addEventListener("click", (e) => {
     case "step":
       stepSet(Number(el.dataset.i), Number(el.dataset.dir), el.dataset.k || "w");
       break;
+    case "copy-last":
+      copyLast();
+      break;
+    case "rest-start":
+      haptic();
+      startRest();
+      break;
+    case "rest-adj":
+      adjustRest(Number(el.dataset.d));
+      break;
+    case "rest-stop":
+      stopRest();
+      break;
+    case "set-rest":
+      S.settings.rest = Number(el.dataset.v);
+      save();
+      render();
+      break;
+    case "set-autorest":
+      S.settings.autoRest = el.dataset.v === "1";
+      save();
+      render();
+      break;
+    case "set-awake":
+      S.settings.keepAwake = el.dataset.v === "1";
+      save();
+      keepAwake();
+      render();
+      break;
     case "edit-on":
       ui.editing = true;
       render();
@@ -1341,6 +1506,14 @@ document.addEventListener("click", (e) => {
 // typing: save on every keystroke, no re-render (keeps focus and keyboard)
 sheet.addEventListener("input", (e) => {
   if (!ui.sheetEx) return;
+  const note = e.target.closest(".note-in");
+  if (note) {
+    const v = note.value.trim();
+    if (v) S.notes[ui.sheetEx.id] = v;
+    else delete S.notes[ui.sheetEx.id];
+    save();
+    return;
+  }
   const rng = e.target.closest(".rng");
   if (rng) {
     const r = [...rangeFor(ui.sheetEx.id)];
@@ -1384,7 +1557,7 @@ sheet.addEventListener("focusout", (e) => {
   if (set) inp.value = inp.dataset.k === "r" ? fmtR(set.r) : fmtW(set.w);
 });
 sheet.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && e.target.closest(".w-input, .rng")) {
+  if (e.key === "Enter" && e.target.closest(".w-input, .rng, .note-in")) {
     e.preventDefault();
     e.target.blur();
   }
@@ -1460,6 +1633,152 @@ $("#file-backup").addEventListener("change", (e) => {
   });
 })();
 
+/* ---------------- Rest timer ----------------
+   Kept as an end timestamp (in its own storage key) so it survives the app
+   being frozen or reloaded. iOS stops all JavaScript while the app is in the
+   background, so the beep only plays if the app is open when time runs out. */
+const REST_KEY = "ironlog.rest";
+const restEl = $("#rest");
+let rest = (() => {
+  try {
+    const r = JSON.parse(localStorage.getItem(REST_KEY));
+    return r && r.end ? r : null;
+  } catch (e) {
+    return null;
+  }
+})();
+let restTick = null;
+let restDoneTimer = null;
+let audioCtx = null;
+
+function saveRest() {
+  try {
+    if (rest) localStorage.setItem(REST_KEY, JSON.stringify(rest));
+    else localStorage.removeItem(REST_KEY);
+  } catch (e) {}
+}
+// iOS only lets a page play sound after a tap, so the audio context is opened on one.
+function unlockAudio() {
+  try {
+    audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+  } catch (e) {}
+}
+function beep() {
+  if (!audioCtx) return;
+  const t0 = audioCtx.currentTime + 0.02;
+  [0, 0.26, 0.52].forEach((d, i) => {
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = "sine";
+    o.frequency.value = i === 2 ? 1320 : 880;
+    g.gain.setValueAtTime(0.0001, t0 + d);
+    g.gain.exponentialRampToValueAtTime(0.4, t0 + d + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + 0.2);
+    o.connect(g).connect(audioCtx.destination);
+    o.start(t0 + d);
+    o.stop(t0 + d + 0.22);
+  });
+}
+function startRest(sec = S.settings.rest) {
+  unlockAudio();
+  clearTimeout(restDoneTimer);
+  rest = { end: Date.now() + sec * 1000, dur: sec };
+  saveRest();
+  clearInterval(restTick);
+  restTick = setInterval(drawRest, 250);
+  drawRest();
+  keepAwake();
+}
+function adjustRest(delta) {
+  if (!rest || rest.done) return;
+  rest.end += delta * 1000;
+  rest.dur = Math.max(1, rest.dur + delta);
+  saveRest();
+  drawRest();
+}
+function stopRest() {
+  rest = null;
+  saveRest();
+  clearInterval(restTick);
+  clearTimeout(restDoneTimer);
+  restTick = null;
+  drawRest();
+  keepAwake();
+}
+function finishRest() {
+  clearInterval(restTick);
+  restTick = null;
+  const late = Date.now() - rest.end;
+  // Ran out long ago while the app was closed: nothing useful to announce.
+  if (late > 2 * 60 * 1000) return stopRest();
+  rest.done = true;
+  saveRest();
+  if (late < 3000) {
+    beep();
+    navigator.vibrate?.([180, 90, 180]);
+  }
+  drawRest();
+  keepAwake();
+  restDoneTimer = setTimeout(stopRest, 20000);
+}
+function drawRest() {
+  document.body.classList.toggle("rest-on", !!rest);
+  if (!rest) {
+    restEl.hidden = true;
+    return;
+  }
+  const left = Math.max(0, Math.ceil((rest.end - Date.now()) / 1000));
+  if (!rest.done && left <= 0) return finishRest();
+  restEl.hidden = false;
+  restEl.classList.toggle("is-done", !!rest.done);
+  restEl.querySelector(".rest-label").textContent = rest.done ? "انتهت الراحة" : "راحة";
+  restEl.querySelector(".rest-time").textContent = rest.done ? "0:00" : fmtClock(left);
+  restEl.style.setProperty("--p", rest.done ? 1 : 1 - left / rest.dur);
+}
+// The pill sits above the tab bar, or above the sheet's footer when a sheet is open.
+function placeRest() {
+  const foot = ui.sheetEx && sheet.querySelector(".sheet-foot");
+  if (foot) document.documentElement.style.setProperty("--rest-b", `${foot.offsetHeight + 10}px`);
+  else document.documentElement.style.removeProperty("--rest-b");
+}
+
+/* ---------------- Screen wake lock ---------------- */
+let wakeLock = null;
+async function keepAwake() {
+  if (!("wakeLock" in navigator)) return;
+  const want =
+    S.settings.keepAwake && document.visibilityState === "visible" && (!!ui.sheetEx || (!!rest && !rest.done));
+  try {
+    if (want && !wakeLock) {
+      wakeLock = await navigator.wakeLock.request("screen");
+      wakeLock.addEventListener("release", () => (wakeLock = null));
+    } else if (!want && wakeLock) {
+      const w = wakeLock;
+      wakeLock = null;
+      await w.release();
+    }
+  } catch (e) {
+    wakeLock = null;
+  }
+}
+
+/* ---------------- Haptics ----------------
+   Android has navigator.vibrate. iPhone has no vibration API, but Safari 18
+   gives a light tap when a switch-style checkbox is toggled during a tap. */
+const hapticLabel = (() => {
+  const l = document.createElement("label");
+  l.setAttribute("aria-hidden", "true");
+  l.className = "haptic";
+  l.innerHTML = '<input type="checkbox" switch tabindex="-1" />';
+  document.body.appendChild(l);
+  return l;
+})();
+function haptic() {
+  if (navigator.vibrate) navigator.vibrate(12);
+  else if (isIOS()) hapticLabel.click();
+}
+
 /* ---------------- Resume ----------------
    iOS keeps a home-screen app frozen in memory for days, and visibilitychange
    does not always fire when it comes back. So the app also watches for gaps in
@@ -1484,6 +1803,8 @@ function onResume() {
   lastSeen = Date.now();
   if (pendingReload && !ui.sheetEx) return location.reload();
   checkForUpdate();
+  drawRest();
+  keepAwake();
   if (away >= AWAY_RESET_MS) return goToday();
   const t = todayISO();
   if (t !== ui.lastToday) {
@@ -1529,6 +1850,8 @@ function applyUpdate() {
 
 /* ---------------- Boot ---------------- */
 render();
+if (rest && !rest.done) restTick = setInterval(drawRest, 250);
+drawRest();
 
 if ("serviceWorker" in navigator && location.protocol !== "file:") {
   const hadController = !!navigator.serviceWorker.controller;

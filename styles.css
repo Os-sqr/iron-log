@@ -1455,3 +1455,276 @@ button {
     padding-top: 40px;
   }
 }
+
+/* ---------- Rest timer ---------- */
+.rest {
+  position: fixed;
+  z-index: 55;
+  inset-inline: 16px;
+  bottom: var(--rest-b, calc(var(--tab-h) + var(--safe-b) + 12px));
+  max-width: 460px;
+  margin: 0 auto;
+  height: 64px;
+  display: grid;
+  grid-template-columns: 56px 1fr 56px 48px;
+  align-items: center;
+  direction: ltr;
+  border-radius: 18px;
+  background: var(--rubber-3);
+  border: 1px solid var(--edge);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  animation: rest-in 0.34s var(--ease-spring);
+  transition: bottom 0.3s var(--ease-out), background 0.25s;
+}
+.rest[hidden] {
+  display: none;
+}
+@keyframes rest-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+.rest-main {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 10px;
+  direction: rtl;
+}
+.rest-label {
+  font-size: 14px;
+  color: var(--dust);
+}
+.rest-time {
+  font-family: var(--font-num);
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  min-width: 2.6em;
+  text-align: center;
+}
+.rest-adj {
+  height: 100%;
+  font-family: var(--font-num);
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--dust);
+}
+.rest-adj:active,
+.rest-x:active {
+  color: var(--chalk);
+  background: rgba(255, 255, 255, 0.05);
+}
+.rest-x {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: var(--dust);
+  border-left: 1px solid var(--edge);
+}
+.rest-x svg {
+  width: 18px;
+  height: 18px;
+}
+.rest-bar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 3px;
+  background: var(--accent);
+  transform-origin: left center;
+  transform: scaleX(var(--p, 0));
+  transition: transform 0.25s linear;
+}
+.rest.is-done {
+  background: var(--yellow);
+  border-color: var(--yellow);
+}
+.rest.is-done .rest-label,
+.rest.is-done .rest-time,
+.rest.is-done .rest-x {
+  color: #17171a;
+}
+.rest.is-done .rest-x {
+  border-color: rgba(0, 0, 0, 0.15);
+}
+.rest.is-done .rest-adj {
+  visibility: hidden;
+}
+.rest.is-done .rest-bar {
+  display: none;
+}
+.rest.is-done .rest-time {
+  opacity: 0.55;
+}
+body.rest-on .app {
+  padding-bottom: calc(var(--tab-h) + var(--safe-b) + 104px);
+}
+body.rest-on .sheet-body {
+  padding-bottom: 96px;
+}
+body.rest-on .toast {
+  bottom: calc(var(--tab-h) + var(--safe-b) + 88px);
+}
+body.rest-on .toast.above-sheet {
+  bottom: calc(var(--safe-b) + 170px);
+}
+
+/* sheet footer: add set + manual timer */
+.sheet-foot {
+  display: flex;
+  gap: 10px;
+}
+.sheet-foot .add-set {
+  flex: 1;
+}
+.rest-btn {
+  flex: none;
+  padding: 0 14px;
+  gap: 6px;
+}
+.rest-btn .num {
+  font-family: var(--font-num);
+  font-size: 19px;
+  font-weight: 700;
+}
+.num-seg button {
+  font-family: var(--font-num);
+  font-size: 19px;
+  font-weight: 700;
+}
+
+/* ---------- Exercise note ---------- */
+.note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 0 14px;
+  height: 48px;
+  border-radius: var(--r-md);
+  background: var(--rubber);
+  border: 1px solid var(--edge);
+  color: var(--dust);
+}
+.note:focus-within {
+  border-color: var(--chalk);
+}
+.note svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.note-in {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--chalk);
+  font: inherit;
+  font-size: 16px;
+}
+.note-in::placeholder {
+  color: var(--dust-2);
+}
+.card-note {
+  font-size: 13px;
+  color: var(--dust);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/* ---------- Same as last time ---------- */
+.copy-last {
+  display: flex;
+  margin: 20px auto 0;
+}
+
+/* ---------- New best ---------- */
+.set {
+  position: relative;
+}
+.pr-tag {
+  display: none;
+  position: absolute;
+  top: -9px;
+  inset-inline-start: 54px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--yellow);
+  color: #17171a;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.set.is-pr {
+  box-shadow: inset 0 0 0 1.5px var(--yellow);
+}
+.set.is-pr .pr-tag {
+  display: block;
+  animation: set-in 0.34s var(--ease-spring);
+}
+.set.is-pr .set-no {
+  background: var(--yellow);
+  color: #17171a;
+}
+.pr-chip {
+  padding: 4px 8px 3px;
+  border-radius: 7px;
+  background: rgba(242, 194, 48, 0.16);
+  color: var(--yellow);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.haptic {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* very narrow phones (iPhone SE 1st gen, 320px) */
+@media (max-width: 360px) {
+  .set {
+    grid-template-columns: 30px 1fr 34px;
+    gap: 6px;
+    padding: 10px 6px;
+  }
+  .set-no {
+    width: 30px;
+    height: 30px;
+    font-size: 17px;
+  }
+  .stepper {
+    grid-template-columns: 38px 1fr 38px;
+  }
+  .w-input {
+    font-size: 27px;
+    padding-right: 30px;
+  }
+  .stepper-r .w-input {
+    font-size: 22px;
+  }
+  .pr-tag {
+    inset-inline-start: 40px;
+  }
+  .rest {
+    grid-template-columns: 48px 1fr 48px 44px;
+    inset-inline: 10px;
+  }
+  .rest-time {
+    font-size: 30px;
+  }
+}
