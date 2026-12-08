@@ -6,7 +6,7 @@
    ========================================================= */
 
 const STORE_KEY = "ironlog.v1";
-const APP_VERSION = "1.1";
+const APP_VERSION = "1.2";
 
 // Fixed 7-day order that repeats; it advances one step per calendar day.
 const SCHEDULE = ["anterior", "posterior", "rest", "anterior", "posterior", "rest", "rest"];
@@ -68,6 +68,12 @@ const addDays = (s, n) => {
   return toISO(d);
 };
 const diffDays = (a, b) => Math.round((fromISO(b) - fromISO(a)) / 864e5);
+const LOCALE = "ar-u-ca-gregory-nu-latn";
+const fmtDayMonth = new Intl.DateTimeFormat(LOCALE, { day: "numeric", month: "long" });
+const fmtMonthYear = new Intl.DateTimeFormat(LOCALE, { month: "long", year: "numeric" });
+const WD_LONG = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+const WD_SHORT = ["أحد", "اثنين", "ثلاثاء", "أربعاء", "خميس", "جمعة", "سبت"];
+const weekdayOf = (iso) => fromISO(iso).getDay();
 
 
 /* ---------------- Arabic counting ---------------- */
@@ -142,6 +148,7 @@ function defaultState() {
       rest: 90,
       autoRest: true,
       keepAwake: true,
+      weekStart: 0,
     },
   };
 }
@@ -159,7 +166,11 @@ function normalizeState(s) {
     overrides: s.overrides && typeof s.overrides === "object" ? s.overrides : {},
     ranges: s.ranges && typeof s.ranges === "object" ? s.ranges : {},
     notes: s.notes && typeof s.notes === "object" ? s.notes : {},
-    settings: { ...d.settings, ...(s.settings || {}) },
+    settings: (() => {
+      const st = { ...d.settings, ...(s.settings || {}) };
+      if (![0, 1, 2, 3, 4, 5, 6].includes(st.weekStart)) st.weekStart = 0;
+      return st;
+    })(),
   };
 }
 function loadState() {
@@ -193,21 +204,13 @@ const ui = {
 };
 
 /* ---------------- Cycle logic ---------------- */
+// The cycle is tied to the week: day 1 falls on settings.weekStart (Sunday by default),
+// so Sunday is day 1, Thursday day 5 and so on, and today is always the real weekday.
 function cycleDay(date) {
-  const n = diffDays(S.cycleStart, date);
-  return (((n % 7) + 7) % 7) + 1;
-}
-// Cycles are numbered from the first one that has a logged set (or the current one).
-function cycleIndex(date) {
-  return Math.floor(diffDays(S.cycleStart, date) / 7);
-}
-function cycleNo(date) {
-  let base = cycleIndex(todayISO());
-  for (const k of Object.keys(S.logs)) if (hasSets(k)) base = Math.min(base, cycleIndex(k));
-  return cycleIndex(date) - base + 1;
+  return ((weekdayOf(date) - S.settings.weekStart + 7) % 7) + 1;
 }
 function dayLabel(date) {
-  return `يوم ${cycleDay(date)} من الدورة ${cycleNo(date)}`;
+  return `${WD_LONG[weekdayOf(date)]} ${fmtDayMonth.format(fromISO(date))}`;
 }
 function hasSets(date) {
   const log = S.logs[date];
@@ -357,13 +360,14 @@ function renderToday() {
 
   const dates = cycleDates(d);
   const plates = dates
-    .map((pd, i) => {
+    .map((pd) => {
       const t = typeFor(pd);
+      const dt = fromISO(pd);
       const cls = ["plate", pd === d ? "is-selected" : "", pd === todayISO() ? "is-today" : ""].join(" ");
       return `<button class="${cls}" data-t="${t}" data-action="pick" data-date="${pd}"
-          aria-label="اليوم ${i + 1}، ${TYPE_NAME[t]}${pd === todayISO() ? "، اليوم الحالي" : ""}" ${pd === d ? 'aria-current="date"' : ""}>
+          aria-label="${esc(dayLabel(pd))}، ${TYPE_NAME[t]}${pd === todayISO() ? "، اليوم" : ""}" ${pd === d ? 'aria-current="date"' : ""}>
           <span class="plate-disc">${hasSets(pd) ? '<i class="plate-logged"></i>' : ""}</span>
-          <span class="plate-label"><span class="wd">يوم</span><span class="dn">${i + 1}</span></span>
+          <span class="plate-label"><span class="wd">${WD_SHORT[dt.getDay()]}</span><span class="dn">${dt.getDate()}</span></span>
         </button>`;
     })
     .join("");
@@ -373,7 +377,7 @@ function renderToday() {
     const nx = nextTraining(d);
     if (nx) {
       const when = nx.inDays === 1 ? "غدًا" : `بعد ${countText(nx.inDays, "day")}`;
-      note = `<p class="hero-note">يوم راحة. التمرين القادم <strong class="ltr">${TYPE_NAME[nx.type]}</strong> ${when}، في اليوم ${cycleDay(nx.date)}${cycleNo(nx.date) !== cycleNo(d) ? " من الدورة التالية" : ""}.</p>`;
+      note = `<p class="hero-note">يوم راحة. التمرين القادم <strong class="ltr">${TYPE_NAME[nx.type]}</strong> ${when}، يوم ${WD_LONG[weekdayOf(nx.date)]}.</p>`;
     }
   }
 
@@ -418,7 +422,7 @@ function renderToday() {
     <div class="view">
       ${installBanner()}
       <header class="topbar">
-        <div class="date-line">${rel ? `<strong>${rel}</strong>، ` : ""}الدورة ${cycleNo(d)}</div>
+        <div class="date-line">${rel ? `<strong>${rel}</strong>، ` : ""}${esc(dayLabel(d))}</div>
         ${isToday ? "" : `<button class="today-chip" data-action="go-today">العودة لليوم</button>`}
       </header>
 
@@ -434,8 +438,8 @@ function renderToday() {
       <section class="bar" aria-label="أيام الدورة">
         <div class="bar-days">${plates}</div>
         <div class="cycle-nav">
-          <button data-action="cycle" data-dir="-1" ${cycleNo(d) <= 1 ? "disabled" : ""}>${I.chevR} الدورة السابقة</button>
-          <button data-action="cycle" data-dir="1">الدورة التالية ${I.chevL}</button>
+          <button data-action="cycle" data-dir="-1">${I.chevR} الأسبوع السابق</button>
+          <button data-action="cycle" data-dir="1">الأسبوع التالي ${I.chevL}</button>
         </div>
       </section>
 
@@ -517,7 +521,7 @@ function renderHistory() {
   if (!dates.length) {
     app.innerHTML = `<div class="view">
       <h1 class="page-title">السجل</h1>
-      <div class="empty-state"><h2>لا يوجد سجل بعد</h2><p>كل مجموعة تسجلها من شاشة التمرين تظهر هنا برقم يومها ودورتها.</p>
+      <div class="empty-state"><h2>لا يوجد سجل بعد</h2><p>كل مجموعة تسجلها من شاشة التمرين تظهر هنا مع تاريخها.</p>
       <button class="btn btn-ghost" data-action="tab" data-tab="today">ابدأ تمرين اليوم</button></div></div>`;
     return;
   }
@@ -525,17 +529,18 @@ function renderHistory() {
   let group = null;
   let totalSets = 0;
   for (const d of dates) {
-    const c = cycleNo(d);
-    if (c !== group) {
+    const dt = fromISO(d);
+    const m = fmtMonthYear.format(dt);
+    if (m !== group) {
       if (group !== null) html += "</ul>";
-      html += `<h2 class="month">الدورة ${c}</h2><ul class="hist">`;
-      group = c;
+      html += `<h2 class="month">${esc(m)}</h2><ul class="hist">`;
+      group = m;
     }
     const t = S.logs[d].type || typeFor(d);
     const sum = daySummary(d);
     totalSets += sum.sets;
     html += `<li><button class="hist-item" data-action="open-date" data-date="${d}">
-        <span class="hist-date"><small>يوم</small><span class="num">${cycleDay(d)}</span></span>
+        <span class="hist-date"><span class="num">${dt.getDate()}</span><small>${WD_SHORT[dt.getDay()]}</small></span>
         <span class="hist-main"><span class="t ${TYPE_CLS[t] || ""}">${TYPE_NAME[t] || ""}</span>
           <span class="s">${countText(sum.ex, "ex")}، ${countText(sum.sets, "set")}</span></span>
         ${I.chevL}
@@ -552,11 +557,13 @@ function renderHistory() {
 function renderSettings() {
   document.body.dataset.type = "rest";
   ui.prevType = null;
-  const cday = cycleDay(todayISO());
-  const days = SCHEDULE.map(
-    (t, i) => `<button data-action="set-cycle" data-n="${i + 1}" aria-pressed="${cday === i + 1}" aria-label="اليوم ${i + 1}، ${TYPE_NAME[t]}">
-      <span class="num">${i + 1}</span><span class="bar-mini ${TYPE_CLS[t]}"></span></button>`
-  ).join("");
+  // Sunday..Saturday; each button shows the weekday and, as a colour bar, the type it gets now.
+  const ws = S.settings.weekStart;
+  const days = WD_SHORT.map((name, wd) => {
+    const t = SCHEDULE[(wd - ws + 7) % 7];
+    return `<button data-action="set-weekstart" data-n="${wd}" aria-pressed="${ws === wd}" aria-label="تبدأ الدورة يوم ${WD_LONG[wd]}">
+      <span class="wd-name">${name}</span><span class="bar-mini ${TYPE_CLS[t]}"></span></button>`;
+  }).join("");
   const steps = [1, 2.5, 5]
     .map((s) => `<button data-action="set-step" data-v="${s}" aria-pressed="${S.settings.step === s}">${s}</button>`)
     .join("");
@@ -582,8 +589,8 @@ function renderSettings() {
     <section class="group">
       <h2>الدورة</h2>
       <div class="panel">
-        <p class="label">أي يوم من الدورة هو اليوم؟</p>
-        <p>الجدول يتكرر كل 7 أيام. اختر رقم يوم اليوم وتُضبط بقية الأيام تلقائيًا.</p>
+        <p class="label">أول يوم في الدورة</p>
+        <p>الترتيب ثابت ويتكرر كل أسبوع: <span class="ltr">Anterior</span>، <span class="ltr">Posterior</span>، راحة، <span class="ltr">Anterior</span>، <span class="ltr">Posterior</span>، راحة، راحة. اختر اليوم اللي تبدأ فيه، والألوان تبين نوع كل يوم.</p>
         <div class="day-picker">${days}</div>
       </div>
     </section>
@@ -1458,12 +1465,12 @@ document.addEventListener("click", (e) => {
       save();
       render();
       break;
-    case "set-cycle": {
+    case "set-weekstart": {
       const n = Number(el.dataset.n);
-      S.cycleStart = addDays(todayISO(), -(n - 1));
+      S.settings.weekStart = n;
       save();
       render();
-      toast(`اليوم هو اليوم ${n} في دورتك`);
+      toast(`الدورة تبدأ يوم ${WD_LONG[n]}`);
       break;
     }
     case "set-step":
