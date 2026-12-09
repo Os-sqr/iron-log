@@ -1,5 +1,5 @@
 // Offline cache for Iron Log. Bump CACHE when shipping changes.
-const CACHE = "ironlog-v9";
+const CACHE = "ironlog-v10";
 const SHELL = [
   "./",
   "index.html",
@@ -28,21 +28,36 @@ self.addEventListener("activate", (e) => {
   );
 });
 
-// Network first for the page itself (so updates show up), cache first for everything else.
+// The page, the script and the styles come from the network first, so a new
+// version shows up on the very next launch. If the network is slow or gone,
+// the cached copy is used after 3 seconds. Fonts, icons and the Excel library
+// are served from the cache.
+const FRESH = /\/(index\.html|app\.js|styles\.css)?$/;
+
+function networkFirst(req, key) {
+  const fromNet = fetch(req.url, { cache: "no-cache" }).then((res) => {
+    if (res.ok) {
+      const copy = res.clone();
+      caches.open(CACHE).then((c) => c.put(key, copy));
+    }
+    return res;
+  });
+  const fallback = () => caches.match(key, { ignoreSearch: true }).then((hit) => hit || fromNet);
+  const timeout = new Promise((resolve) => setTimeout(resolve, 3000)).then(fallback);
+  return Promise.race([fromNet.catch(fallback), timeout]);
+}
+
 self.addEventListener("fetch", (e) => {
   const req = e.request;
-  if (req.method !== "GET" || new URL(req.url).origin !== location.origin) return;
+  const url = new URL(req.url);
+  if (req.method !== "GET" || url.origin !== location.origin) return;
 
   if (req.mode === "navigate") {
-    e.respondWith(
-      fetch(req)
-        .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put("index.html", copy));
-          return res;
-        })
-        .catch(() => caches.match("index.html"))
-    );
+    e.respondWith(networkFirst(req, "index.html"));
+    return;
+  }
+  if (FRESH.test(url.pathname)) {
+    e.respondWith(networkFirst(req, url.pathname.split("/").pop() || "index.html"));
     return;
   }
 

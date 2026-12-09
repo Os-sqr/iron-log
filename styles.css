@@ -1836,3 +1836,80 @@ button.set-no:active {
   background: var(--rubber-3);
   font-size: 15px;
 }
+
+/* ---------- Progression tip ---------- */
+.progress-tip {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: -6px 0 16px;
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  font-size: 14px;
+  color: var(--chalk);
+}
+.progress-tip svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  color: var(--accent);
+}
+.progress-tip b {
+  font-size: 17px;
+}
+
+/* ---------- Plate calculator ---------- */
+.plates {
+  margin: 16px 0 0;
+}
+.plates-body {
+  padding: 0 14px 14px;
+  border-top: 1px solid var(--edge);
+}
+.plates-for,
+.plates-none {
+  margin: 12px 0 0;
+  font-size: 13.5px;
+  color: var(--dust);
+}
+.plates-for b {
+  font-size: 18px;
+  color: var(--chalk);
+}
+.plates-row {
+  direction: ltr;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 12px;
+  min-height: 70px;
+}
+.plates-row::before {
+  content: "";
+  width: 22px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--dust-2);
+}
+.disc {
+  display: grid;
+  place-items: center;
+  min-width: 30px;
+  height: var(--h);
+  padding: 0 4px;
+  border-radius: 6px;
+  background: var(--rubber-3);
+  border: 1px solid var(--edge);
+  color: var(--chalk);
+  font-size: 15px;
+  font-weight: 700;
+}
+.plates-side {
+  margin-left: 10px;
+  font-size: 12.5px;
+  color: var(--dust);
+  direction: rtl;
+}

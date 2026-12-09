@@ -6,7 +6,7 @@
    ========================================================= */
 
 const STORE_KEY = "ironlog.v1";
-const APP_VERSION = "1.3";
+const APP_VERSION = "1.4";
 
 // Fixed 7-day order that repeats; it advances one step per calendar day.
 const SCHEDULE = ["anterior", "posterior", "rest", "anterior", "posterior", "rest", "rest"];
@@ -153,6 +153,7 @@ function defaultState() {
       autoRest: true,
       keepAwake: true,
       weekStart: 0,
+      bar: 0,
     },
   };
 }
@@ -173,9 +174,23 @@ function normalizeState(s) {
     settings: (() => {
       const st = { ...d.settings, ...(s.settings || {}) };
       if (![0, 1, 2, 3, 4, 5, 6].includes(st.weekStart)) st.weekStart = 0;
+      if (![0, 1, 2].includes(st.bar)) st.bar = 0;
       return st;
     })(),
   };
+}
+/* Day types picked by hand under the old rolling cycle no longer line up with
+   the weekdays. Drop the ones for today and later, once. Past days keep theirs. */
+function migrateWeekMode() {
+  if (S.settings.weekMode) return;
+  const t = todayISO();
+  for (const d of Object.keys(S.overrides)) if (d >= t) delete S.overrides[d];
+  S.settings.weekMode = true;
+  save();
+}
+function futureOverrides() {
+  const t = todayISO();
+  return Object.keys(S.overrides).filter((d) => d >= t);
 }
 function loadState() {
   try {
@@ -198,6 +213,7 @@ function save() {
 }
 
 let S = loadState();
+migrateWeekMode();
 const ui = {
   tab: "today",
   date: todayISO(),
@@ -594,6 +610,10 @@ function renderSettings() {
   const steps = [1, 2.5, 5]
     .map((s) => `<button data-action="set-step" data-v="${s}" aria-pressed="${S.settings.step === s}">${s}</button>`)
     .join("");
+  const bars = BARS[S.settings.unit === "lb" ? "lb" : "kg"]
+    .map((v, i) => `<button data-action="set-bar" data-v="${i}" aria-pressed="${S.settings.bar === i}">${v}</button>`)
+    .join("");
+  const fo = futureOverrides().length;
   const units = [
     ["kg", "KG"],
     ["lb", "LB"],
@@ -619,6 +639,12 @@ function renderSettings() {
         <p class="label">أول يوم في الدورة</p>
         <p>الترتيب ثابت ويتكرر كل أسبوع: <span class="ltr">Anterior</span>، <span class="ltr">Posterior</span>، راحة، <span class="ltr">Anterior</span>، <span class="ltr">Posterior</span>، راحة، راحة. اختر اليوم اللي تبدأ فيه، والألوان تبين نوع كل يوم.</p>
         <div class="day-picker">${days}</div>
+        ${
+          fo
+            ? `<div class="status-line" style="margin-top:12px"><i class="warn"></i>غيّرت يدويًا نوع ${countText(fo, "day")} من الأيام الجاية، فما تمشي على الجدول</div>
+        <button class="btn btn-ghost btn-block" style="margin-top:10px" data-action="reset-overrides">رجّعها للجدول</button>`
+            : ""
+        }
       </div>
     </section>
 
@@ -646,6 +672,10 @@ function renderSettings() {
       <div class="panel">
         <p class="label">وحدة الوزن</p>
         <div class="seg-wide" style="margin-top:10px">${units}</div>
+      </div>
+      <div class="panel">
+        <p class="label">وزن البار في حاسبة الأقراص</p>
+        <div class="seg-wide num-seg" style="margin-top:10px">${bars}</div>
       </div>
     </section>
 
@@ -808,10 +838,12 @@ function renderSheet(newIndex = -1) {
     <div class="sheet-body" id="sheet-body">
       ${noteHTML}
       ${lastHTML}
+      <div id="progress-wrap">${progressHTML(last)}</div>
       ${historyHTML(ex, d)}
       ${rangeHTML}
       ${setsHTML}
       <p class="range-hint" id="range-hint" hidden></p>
+      ${platesHTML()}
     </div>
     <footer class="sheet-foot">
       <button class="btn btn-primary add-set" data-action="add-set">${I.plus} أضف مجموعة</button>
@@ -919,7 +951,7 @@ function addSet() {
   const entry = ensureEntry(ui.date, ex);
   const i = entry.sets.length;
   const last = lastSession(ex, ui.date);
-  const w = entry.sets[i - 1]?.w ?? last?.sets?.[i]?.w ?? last?.sets?.[last.sets.length - 1]?.w ?? null;
+  const w = entry.sets[i - 1]?.w ?? bumped(last?.sets?.[i]?.w != null ? last.sets[i] : last?.sets?.[last.sets.length - 1], last);
   const r = entry.sets[i - 1]?.r ?? last?.sets?.[i]?.r ?? last?.sets?.[last.sets.length - 1]?.r ?? null;
   entry.sets.push({ w, r });
   save();
@@ -955,9 +987,76 @@ function deleteSet(i) {
   });
 }
 
+/* Double progression: when every working set last time reached the top of the
+   rep range, the weight suggestions go up by one step. */
+function progressStep(last) {
+  const max = ui.sheetEx ? rangeFor(ui.sheetEx.id)[1] : null;
+  if (!max || !last) return 0;
+  const work = last.sets.filter((s) => s.t !== "w" && s.w != null);
+  return work.length && work.every((s) => (s.r ?? 0) >= max) ? S.settings.step : 0;
+}
+// A warm-up set from last time keeps its weight; only working sets go up.
+function bumped(src, last) {
+  if (src?.w == null) return null;
+  return src.t === "w" ? src.w : Math.round((src.w + progressStep(last)) * 100) / 100;
+}
+function progressHTML(last) {
+  const step = progressStep(last);
+  if (!step) return "";
+  const top = Math.max(...last.sets.filter((s) => s.t !== "w" && s.w != null).map((s) => s.w));
+  return `<p class="progress-tip" id="progress-tip">${I.up}<span>المرة الماضية وصلت أعلى النطاق في كل المجموعات، فرفعت الأوزان المقترحة ${fmtW(step)} ${unitLabel()}. الأثقل صار <b class="num">${fmtW(top + step)}</b>.</span></p>`;
+}
+
+/* Plate calculator: what goes on each side of the bar for a given weight. */
+const BARS = { kg: [20, 15, 10], lb: [45, 35, 25] };
+const PLATES = { kg: [25, 20, 15, 10, 5, 2.5, 1.25], lb: [45, 35, 25, 10, 5, 2.5] };
+function barWeight() {
+  return BARS[S.settings.unit === "lb" ? "lb" : "kg"][S.settings.bar] ?? 20;
+}
+function platesFor(total) {
+  const bar = barWeight();
+  if (total == null || total <= 0) return null;
+  if (total <= bar) return { bar, plates: [], rest: 0 };
+  let side = Math.round(((total - bar) / 2) * 1000) / 1000;
+  const plates = [];
+  for (const p of PLATES[S.settings.unit === "lb" ? "lb" : "kg"]) {
+    while (side >= p - 1e-9) {
+      plates.push(p);
+      side = Math.round((side - p) * 1000) / 1000;
+    }
+  }
+  return { bar, plates, rest: side };
+}
+function platesWeight() {
+  const sets = currentSets();
+  const last = lastSession(ui.sheetEx, ui.date);
+  for (let i = sets.length - 1; i >= 0; i--) if (sets[i].w != null) return sets[i].w;
+  return suggestedWeight(sets.length, sets, last);
+}
+function platesInner() {
+  const w = platesWeight();
+  const r = platesFor(w);
+  if (!r) return `<p class="plates-none">اكتب وزن المجموعة وتطلع لك الأقراص هنا.</p>`;
+  const u = unitLabel();
+  const head = `<p class="plates-for">لوزن <b class="num">${fmtW(w)}</b> ${u}، على بار ${fmtW(r.bar)}:</p>`;
+  if (!r.plates.length) return head + `<p class="plates-none">البار لحاله، بدون أقراص.</p>`;
+  const discs = r.plates
+    .map((p) => `<span class="disc" style="--h:${Math.round(34 + (p / PLATES[S.settings.unit === "lb" ? "lb" : "kg"][0]) * 30)}px"><span class="num">${fmtW(p)}</span></span>`)
+    .join("");
+  const extra = r.rest > 0 ? `<p class="plates-none">يبقى ${fmtW(r.rest)} ${u} في كل جهة ما له قرص.</p>` : "";
+  return head + `<div class="plates-row" aria-label="في كل جهة: ${r.plates.map(fmtW).join(" و")}">${discs}<span class="plates-side">كل جهة</span></div>` + extra;
+}
+function platesHTML() {
+  return `<details class="ex-hist plates" id="plates"${ui.platesOpen ? " open" : ""}><summary>حاسبة الأقراص</summary><div class="plates-body" id="plates-body">${platesInner()}</div></details>`;
+}
+function updatePlates() {
+  const el = $("#plates-body");
+  if (el) el.innerHTML = platesInner();
+}
+
 // Suggestions for an empty field: same set last session, else the set before it (reps also fall back to the range minimum).
 function suggestedWeight(i, sets, last) {
-  return last?.sets?.[i]?.w ?? sets[i - 1]?.w ?? null;
+  return bumped(last?.sets?.[i], last) ?? sets[i - 1]?.w ?? null;
 }
 function suggestedReps(i, sets, last) {
   return last?.sets?.[i]?.r ?? sets[i - 1]?.r ?? rangeFor(ui.sheetEx?.id)[0] ?? null;
@@ -996,6 +1095,9 @@ function refreshPlaceholders() {
   });
   updateRangeHint();
   updatePR();
+  updatePlates();
+  const pw = $("#progress-wrap");
+  if (pw) pw.innerHTML = progressHTML(last);
 }
 
 /* ---------------- Modal ---------------- */
@@ -1415,6 +1517,7 @@ async function restore(file) {
       },
       () => {
         S = normalizeState(st);
+        migrateWeekMode();
         save();
         ui.date = todayISO();
         render();
@@ -1600,6 +1703,19 @@ document.addEventListener("click", (e) => {
       save();
       render();
       break;
+    case "set-bar":
+      S.settings.bar = Number(el.dataset.v);
+      save();
+      render();
+      break;
+    case "reset-overrides": {
+      const n = futureOverrides().length;
+      futureOverrides().forEach((d) => delete S.overrides[d]);
+      save();
+      render();
+      toast(`رجعت ${countText(n, "day")} للجدول`);
+      break;
+    }
     case "set-unit":
       S.settings.unit = el.dataset.v;
       save();
@@ -1663,6 +1779,13 @@ sheet.addEventListener("input", (e) => {
   save();
   refreshPlaceholders();
 });
+sheet.addEventListener(
+  "toggle",
+  (e) => {
+    if (e.target.id === "plates") ui.platesOpen = e.target.open;
+  },
+  true
+);
 sheet.addEventListener("focusin", (e) => {
   const inp = e.target.closest(".w-input, .rng");
   if (inp) setTimeout(() => inp.select(), 0);
@@ -2015,7 +2138,8 @@ function haptic() {
    does not always fire when it comes back. So the app also watches for gaps in
    a one-minute timer: a gap means it was frozen. After a long break it opens
    on today's workout, whatever was on screen before. */
-const AWAY_RESET_MS = 10 * 60 * 1000;
+const AWAY_RESET_MS = 10 * 60 * 1000; // with an exercise sheet open
+const AWAY_RESET_IDLE_MS = 60 * 1000; // on any other screen
 let lastSeen = Date.now();
 let pendingReload = false;
 
@@ -2036,7 +2160,7 @@ function onResume() {
   checkForUpdate();
   drawRest();
   keepAwake();
-  if (away >= AWAY_RESET_MS) return goToday();
+  if (away >= (ui.sheetEx ? AWAY_RESET_MS : AWAY_RESET_IDLE_MS)) return goToday();
   const t = todayISO();
   if (t !== ui.lastToday) {
     if (ui.date === ui.lastToday) ui.date = t;
@@ -2063,7 +2187,7 @@ window.addEventListener("pagehide", () => {
 });
 setInterval(() => {
   if (document.visibilityState !== "visible") return;
-  if (Date.now() - lastSeen > 2 * 60 * 1000) onResume();
+  if (Date.now() - lastSeen > 90 * 1000) onResume();
   else lastSeen = Date.now();
 }, 60 * 1000);
 
