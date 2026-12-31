@@ -43,6 +43,12 @@
           </svg>
           السجل
         </button>
+        <button class="tab" data-action="tab" data-tab="stats">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 19.5h16M7 16v-4M12 16V7M17 16v-6" />
+          </svg>
+          التحليل
+        </button>
         <button class="tab" data-action="tab" data-tab="settings">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
             <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
@@ -74,6 +80,9 @@
     <input type="file" id="file-xlsx" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden />
     <input type="file" id="file-backup" accept=".json,application/json" hidden />
 
+    <script src="report.js"></script>
+    <script src="onedrive.js"></script>
+    <script src="stats.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

@@ -6,7 +6,7 @@
    ========================================================= */
 
 const STORE_KEY = "ironlog.v1";
-const APP_VERSION = "1.4";
+const APP_VERSION = "1.5";
 
 // Fixed 7-day order that repeats; it advances one step per calendar day.
 const SCHEDULE = ["anterior", "posterior", "rest", "anterior", "posterior", "rest", "rest"];
@@ -206,6 +206,7 @@ function save() {
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(S));
     saveFailed = false;
+    if (typeof OD !== "undefined") OD.changed();
   } catch (e) {
     if (!saveFailed) toast("لم يتم الحفظ: مساحة التخزين في المتصفح ممتلئة");
     saveFailed = true;
@@ -315,38 +316,6 @@ function sessionsOf(ex, before, limit = 60) {
   }
   return out;
 }
-// Heaviest set ever logged for this exercise before `before` (ties go to more reps). Warm-ups don't count.
-function bestBefore(ex, before) {
-  const key = norm(ex.name);
-  let best = null;
-  for (const [d, log] of Object.entries(S.logs)) {
-    if (d >= before) continue;
-    for (const [id, e] of Object.entries(log.ex || {})) {
-      if (id !== ex.id && norm(e.name) !== key) continue;
-      for (const s of e.sets || []) {
-        if (!s.w || s.t === "w") continue;
-        const r = s.r || 0;
-        if (!best || s.w > best.w || (s.w === best.w && r > best.r)) best = { w: s.w, r };
-      }
-    }
-  }
-  return best;
-}
-// Index of today's set that beats the old best, or -1. Only one set gets the badge: the top one.
-function prIndex(sets, best) {
-  if (!best) return -1;
-  let idx = -1,
-    top = best;
-  sets.forEach((s, i) => {
-    if (!s.w || s.t === "w") return;
-    const r = s.r || 0;
-    if (s.w > top.w || (s.w === top.w && r > top.r)) {
-      top = { w: s.w, r };
-      idx = i;
-    }
-  });
-  return idx;
-}
 function daySummary(date) {
   const log = S.logs[date];
   if (!log) return { ex: 0, sets: 0 };
@@ -371,6 +340,7 @@ function render() {
   });
   if (ui.tab === "today") renderToday();
   else if (ui.tab === "history") renderHistory();
+  else if (ui.tab === "stats") renderStats();
   else renderSettings();
   // After a day swipe the new day slides in from the side the finger came from.
   if (ui.swipeIn) {
@@ -467,7 +437,7 @@ function renderToday() {
   app.innerHTML = `
     <div class="view">
       ${installBanner()}
-      ${isToday ? backupBanner() : ""}
+      ${isToday ? oneDriveBanner() + backupBanner() : ""}
       <header class="topbar">
         <div class="date-line">${rel ? `<strong>${rel}</strong>، ` : ""}${esc(dayLabel(d))}</div>
         ${isToday ? "" : `<button class="today-chip" data-action="go-today">العودة لليوم</button>`}
@@ -510,10 +480,7 @@ function cardHTML(ex, i, n, date, type) {
   }
   let detail;
   if (sets.length) {
-    const pr = prIndex(sets, bestBefore(ex, date)) >= 0 ? `<span class="pr-chip">رقم جديد</span>` : "";
-    detail =
-      pr +
-      sets.map(chipHTML).join("");
+    detail = sets.map(chipHTML).join("");
   } else {
     const last = lastSession(ex, date);
     if (last) {
@@ -709,6 +676,7 @@ function renderSettings() {
 
     <section class="group">
       <h2>بياناتك</h2>
+      ${oneDrivePanel()}
       <div class="panel">
         <p>تُحفظ كل مجموعة على هذا الجهاز لحظة تسجيلها، وتبقى بعد إغلاق التطبيق. احتفظ بنسخة احتياطية إذا كنت ستغير جوالك.</p>
         <div class="btn-stack">
@@ -731,6 +699,37 @@ function renderSettings() {
     <p class="foot-note">Iron Log، الإصدار ${APP_VERSION}</p>
   </div>`;
   updatePersistStatus();
+}
+
+function oneDrivePanel() {
+  const o = OD.state;
+  const linked = !!o.refresh;
+  const status = o.expired
+    ? "انتهت الجلسة، سجّل دخولك من جديد"
+    : o.error
+      ? o.error
+      : linked && o.lastSync
+        ? `آخر تحديث: ${dayLabel(toISO(new Date(o.lastSync)))} ${pad(new Date(o.lastSync).getHours())}:${pad(new Date(o.lastSync).getMinutes())}`
+        : linked
+          ? "مربوط، ولم يُرفع الملف بعد"
+          : "غير مربوط";
+  return `<div class="panel">
+        <p class="label">ملف Excel في OneDrive</p>
+        <p>يتحدث تلقائيًا بعد كل تمرين. تلقاه في OneDrive داخل مجلد <span class="ltr">Apps</span> باسم <span class="ltr">IronLog.xlsx</span>. الملف للقراءة والتحليل، وأي تعديل تكتبه فيه يدويًا يُستبدل.</p>
+        ${
+          linked
+            ? `<div class="btn-stack"><button class="btn btn-ghost" data-action="od-sync">حدّث الملف الآن</button>
+               <button class="btn btn-ghost" data-action="od-out">فصل OneDrive</button></div>`
+            : `<input class="text-input ltr od-id" value="${esc(o.clientId || "")}" placeholder="Client ID" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="معرّف التطبيق Client ID" />
+               <p style="margin-top:8px">رابط الرجوع المطلوب في التسجيل:<br /><span class="ltr od-uri">${esc(OD.redirectUri())}</span></p>
+               <button class="btn btn-primary btn-block" data-action="od-in">ربط OneDrive</button>`
+        }
+        <div class="status-line" style="margin-top:12px"><i class="${linked && !o.error ? "" : "warn"}"></i>${status}</div>
+      </div>`;
+}
+function oneDriveBanner() {
+  if (!OD.state.expired) return "";
+  return `<div class="banner" style="margin:0 0 14px"><p>ملف Excel في OneDrive متأخر. <button class="link" data-action="od-in">سجّل دخولك</button> عشان يتحدث.</p></div>`;
 }
 
 async function updatePersistStatus() {
@@ -776,6 +775,7 @@ function closeSheet() {
   pruneLog(ui.date);
   save();
   ui.sheetEx = null;
+  OD.sync();
   sheet.classList.remove("open");
   scrim.classList.remove("open");
   document.documentElement.style.overflow = "";
@@ -800,8 +800,6 @@ function renderSheet(newIndex = -1) {
   const last = lastSession(ex, d);
   const sets = currentSets();
   const [rMin, rMax] = rangeFor(ex.id);
-  ui.best = bestBefore(ex, d);
-  ui.prIdx = prIndex(sets, ui.best);
 
   const noteHTML = `<label class="note">${I.pen}<span class="sr-only">ملاحظة التمرين</span>
       <input class="note-in" type="text" maxlength="120" enterkeyhint="done" autocomplete="off"
@@ -883,15 +881,6 @@ function copyLast() {
   });
 }
 
-function updatePR() {
-  if (!ui.sheetEx) return;
-  const idx = prIndex(currentSets(), ui.best);
-  if (idx === ui.prIdx) return;
-  sheet.querySelectorAll(".set").forEach((li) => li.classList.toggle("is-pr", Number(li.dataset.i) === idx));
-  if (idx >= 0) haptic();
-  ui.prIdx = idx;
-}
-
 /* rep range per exercise: S.ranges[exId] = [min, max] */
 function rangeFor(id) {
   const r = S.ranges[id];
@@ -934,8 +923,7 @@ function stepperHTML(k, i, value, ph) {
 }
 
 function setRowHTML(s, i, last, sets, isNew) {
-  return `<li class="set ${isNew ? "is-new" : ""} ${i === ui.prIdx ? "is-pr" : ""}" data-i="${i}">
-    <span class="pr-tag">رقم جديد</span>
+  return `<li class="set ${isNew ? "is-new" : ""}" data-i="${i}">
     <button class="set-no ${s.t === "w" ? "is-warm" : ""}" data-action="set-warm" data-i="${i}" aria-pressed="${s.t === "w"}"
       aria-label="المجموعة ${i + 1}${s.t === "w" ? "، إحماء" : ""}. اضغط لتعليمها إحماء أو إلغاء ذلك">${s.t === "w" ? "إحماء" : i + 1}</button>
     <div class="set-fields">
@@ -1094,7 +1082,6 @@ function refreshPlaceholders() {
     inp.placeholder = inp.dataset.k === "r" ? repsPlaceholder(i, last, sets) : placeholderFor(i, last, sets);
   });
   updateRangeHint();
-  updatePR();
   updatePlates();
   const pw = $("#progress-wrap");
   if (pw) pw.innerHTML = progressHTML(last);
@@ -1453,32 +1440,15 @@ async function backup() {
   }
 }
 
-/* One row per set, for opening the log in Excel or Numbers. */
+/* The same workbook the OneDrive link uploads. */
 async function exportXlsx() {
-  const dates = Object.keys(S.logs).filter(hasSets).sort();
-  if (!dates.length) return toast("ما فيه تمارين مسجلة للتصدير");
+  if (!Report.loggedDates(S).length) return toast("ما فيه تمارين مسجلة للتصدير");
   try {
     await loadXLSX();
   } catch (e) {
     return toast("ما قدرت أحمّل مكتبة Excel. تأكد من الاتصال وجرب مرة ثانية");
   }
-  const unit = S.settings.unit === "lb" ? "lb" : "kg";
-  const rows = [["التاريخ", "اليوم", "النوع", "التمرين", "المجموعة", "الوزن", "الوحدة", "العدات", "إحماء", "ملاحظة"]];
-  for (const d of dates) {
-    const log = S.logs[d];
-    const type = TYPE_NAME[log.type || typeFor(d)] || "";
-    for (const [id, e] of Object.entries(log.ex || {})) {
-      (e.sets || []).forEach((s, i) =>
-        rows.push([d, WD_LONG[weekdayOf(d)], type, e.name, i + 1, s.w ?? "", unit, s.r ?? "", s.t === "w" ? "نعم" : "", S.notes[id] || ""])
-      );
-    }
-  }
-  const ws = XLSX.utils.aoa_to_sheet(rows);
-  ws["!cols"] = [12, 10, 11, 26, 9, 8, 7, 8, 7, 26].map((wch) => ({ wch }));
-  const wb = XLSX.utils.book_new();
-  wb.Workbook = { Views: [{ RTL: true }] };
-  XLSX.utils.book_append_sheet(wb, ws, "السجل");
-  const buf = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+  const buf = XLSX.write(Report.buildWorkbook(XLSX, S), { bookType: "xlsx", type: "array" });
   const file = new File([buf], `ironlog-${todayISO()}.xlsx`, {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   });
@@ -1608,6 +1578,20 @@ document.addEventListener("click", (e) => {
       renderSheet();
       break;
     }
+    case "od-in":
+      OD.signIn();
+      break;
+    case "od-sync":
+      OD.sync(true);
+      break;
+    case "od-out":
+      OD.signOut();
+      render();
+      break;
+    case "stats-range":
+      ui.statsDays = Number(el.dataset.v);
+      render();
+      break;
     case "export-xlsx":
       exportXlsx();
       break;
@@ -1837,6 +1821,11 @@ document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (!modal.hidden && modal.classList.contains("open")) closeModal();
   else if (ui.sheetEx) closeSheet();
+});
+
+app.addEventListener("input", (e) => {
+  const id = e.target.closest(".od-id");
+  if (id) OD.setClientId(id.value);
 });
 
 $("#file-xlsx").addEventListener("change", (e) => {
@@ -2158,6 +2147,7 @@ function onResume() {
   lastSeen = Date.now();
   if (pendingReload && !ui.sheetEx) return location.reload();
   checkForUpdate();
+  OD.sync();
   drawRest();
   keepAwake();
   if (away >= (ui.sheetEx ? AWAY_RESET_MS : AWAY_RESET_IDLE_MS)) return goToday();
@@ -2172,6 +2162,7 @@ function onResume() {
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "hidden") {
     save();
+    OD.sync();
     lastSeen = Date.now();
     return;
   }
@@ -2205,6 +2196,8 @@ function applyUpdate() {
 
 /* ---------------- Boot ---------------- */
 render();
+OD.finishSignIn().then(() => OD.sync());
+window.addEventListener("online", () => OD.sync());
 if (rest && !rest.done) restTick = setInterval(drawRest, 250);
 drawRest();
 

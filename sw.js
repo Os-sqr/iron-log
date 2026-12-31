@@ -1,10 +1,13 @@
 // Offline cache for Iron Log. Bump CACHE when shipping changes.
-const CACHE = "ironlog-v10";
+const CACHE = "ironlog-v11";
 const SHELL = [
   "./",
   "index.html",
   "styles.css",
   "app.js",
+  "report.js",
+  "onedrive.js",
+  "stats.js",
   "manifest.webmanifest",
   "fonts/readex-arabic.woff2",
   "fonts/readex-latin.woff2",
@@ -32,7 +35,7 @@ self.addEventListener("activate", (e) => {
 // version shows up on the very next launch. If the network is slow or gone,
 // the cached copy is used after 3 seconds. Fonts, icons and the Excel library
 // are served from the cache.
-const FRESH = /\/(index\.html|app\.js|styles\.css)?$/;
+const FRESH = /\/(index\.html|app\.js|report\.js|onedrive\.js|stats\.js|styles\.css)?$/;
 
 function networkFirst(req, key) {
   const fromNet = fetch(req.url, { cache: "no-cache" }).then((res) => {
